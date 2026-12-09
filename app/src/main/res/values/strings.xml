@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ReelsOnly</string>
+    <string name="hint_paste_url">Dán link Facebook Reels hoặc video…</string>
+    <string name="btn_paste">Dán</string>
+    <string name="btn_play">Phát</string>
+    <string name="btn_settings">Cài đặt</string>
+    <string name="sort_newest">Mới nhất</string>
+    <string name="sort_oldest">Cũ nhất</string>
+    <string name="empty_list">Chưa có video nào.\nChia sẻ link từ Facebook hoặc dán link ở trên.</string>
+    <string name="status_not_watched">Chưa xem</string>
+    <string name="badge_offline">Offline</string>
+    <string name="speed_2x">⏩ 2.0x</string>
+    <string name="loading_extract">Đang trích xuất video…</string>
+    <string name="settings_title">Cài đặt</string>
+    <string name="settings_seek_step_title">Mức tua khi nhấp đúp (Double tap)</string>
+    <string name="settings_seek_10s">10 giây</string>
+    <string name="settings_seek_15s">15 giây</string>
+    <string name="settings_seek_20s">20 giây</string>
+    <string name="settings_auto_delete_title">Tự động xóa link sau khi xem xong</string>
+    <string name="settings_auto_delete_desc">Xóa khỏi danh sách khi phát hết video</string>
+    <string name="msg_clipboard_empty">Bảng nhớ tạm không có link hợp lệ</string>
+    <string name="error_invalid_link">Link không hợp lệ</string>
+    <string name="error_extract_failed">Không trích xuất được nguồn video</string>
+    <string name="error_playback_failed">Không thể phát video này</string>
+    <string name="msg_extracting">Đang lấy link video…</string>
+    <string name="msg_wait_for_extract">Vui lòng đợi trích xuất video xong</string>
+    <string name="msg_download_started">Đang tải về Movies/ReelsOnly…</string>
+    <string name="msg_already_downloaded">Video đã được tải về máy</string>
+    <string name="msg_deleted">Đã xóa khỏi danh sách</string>
+    <string name="msg_auto_deleted">Xem xong, đã tự động xóa link</string>
+    <string name="cd_back">Quay lại</string>
+    <string name="cd_download">Tải xuống</string>
+    <string name="cd_delete">Xóa</string>
+</resources>

@@ -1,0 +1,38 @@
+package com.reels.videoonly.data
+
+import android.content.Context
+import androidx.core.content.edit
+
+object AppPreferences {
+    private const val PREFS_NAME = "reels_only_prefs"
+    private const val KEY_SEEK_STEP_SECONDS = "seek_step_seconds"
+    private const val KEY_AUTO_DELETE = "auto_delete_on_finish"
+    private const val KEY_SORT_NEWEST = "sort_newest_first"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getSeekStepSeconds(context: Context): Int {
+        val value = prefs(context).getInt(KEY_SEEK_STEP_SECONDS, 10)
+        return if (value in listOf(10, 15, 20)) value else 10
+    }
+
+    fun setSeekStepSeconds(context: Context, seconds: Int) {
+        val clamped = if (seconds in listOf(10, 15, 20)) seconds else 10
+        prefs(context).edit { putInt(KEY_SEEK_STEP_SECONDS, clamped) }
+    }
+
+    fun isAutoDeleteEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_DELETE, false)
+
+    fun setAutoDeleteEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(KEY_AUTO_DELETE, enabled) }
+    }
+
+    fun isSortNewestFirst(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SORT_NEWEST, true)
+
+    fun setSortNewestFirst(context: Context, newestFirst: Boolean) {
+        prefs(context).edit { putBoolean(KEY_SORT_NEWEST, newestFirst) }
+    }
+}
