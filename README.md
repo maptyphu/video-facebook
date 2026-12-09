@@ -1,4 +1,4 @@
-# ReelsOnly
+# Video Facebook Downloader
 
 Ứng dụng Android native (Kotlin, Gradle Kotlin DSL, minSdk 26, targetSdk 35) giúp nhận link chia sẻ từ Facebook Reels hoặc trình duyệt, trích xuất nguồn video bằng Hidden WebView chạy ngầm và phát toàn màn hình tối giản với Jetpack Media3 ExoPlayer.
 
