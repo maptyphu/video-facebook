@@ -9,6 +9,7 @@ data class VideoEntity(
     val id: Long = 0,
     val sourceUrl: String,
     val videoUrl: String? = null,
+    val thumbnailUrl: String? = null,
     val title: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val durationMs: Long = 0L,

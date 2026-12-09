@@ -1,23 +1,35 @@
 package com.reels.videoonly
 
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.reels.videoonly.data.AppDatabase
@@ -37,6 +49,7 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_VIDEO_ID = "extra_video_id"
         private const val PROGRESS_SAVE_INTERVAL_MS = 2_000L
         private const val DOUBLE_TAP_WINDOW_MS = 1_200L
+        private val SPEED_OPTIONS = floatArrayOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     }
 
     private lateinit var binding: ActivityPlayerBinding
@@ -46,12 +59,21 @@ class PlayerActivity : AppCompatActivity() {
     private var isRemoved = false
     private var retriedExtraction = false
 
+    private var isLocked = false
     private var isLongPressing = false
+    private var selectedSpeed = 1.0f
+    private var currentVideoWidth = 0
+    private var currentVideoHeight = 0
+
     private var seekAccumulatorSeconds = 0
     private var lastSeekDirection = 0
     private var lastDoubleTapTimeMs = 0L
 
     private val handler = Handler(Looper.getMainLooper())
+
+    private val hideUnlockButtonRunnable = Runnable {
+        binding.btnUnlock.visibility = View.GONE
+    }
 
     private val hideSeekOverlayRunnable = Runnable {
         binding.seekLeftIndicator.visibility = View.GONE
@@ -75,14 +97,46 @@ class PlayerActivity : AppCompatActivity() {
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        videoId = intent.getLongExtra(EXTRA_VIDEO_ID, -1L)
-        if (videoId == -1L) {
-            finish()
-            return
-        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (isLocked) {
+                    showUnlockButtonTemporarily()
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        getString(R.string.msg_screen_locked),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
 
         setupTopBar()
         setupPlayerGestures()
+        handleIntentVideo(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        saveProgressAsync()
+        releasePlayer()
+        handleIntentVideo(intent)
+    }
+
+    private fun handleIntentVideo(incoming: Intent?) {
+        val newId = incoming?.getLongExtra(EXTRA_VIDEO_ID, -1L) ?: -1L
+        if (newId == -1L) {
+            finish()
+            return
+        }
+        videoId = newId
+        isRemoved = false
+        retriedExtraction = false
+        selectedSpeed = 1.0f
+        binding.btnSpeed.text = "1.0x"
         loadAndPrepareVideo()
     }
 
@@ -97,18 +151,98 @@ class PlayerActivity : AppCompatActivity() {
     private fun setupTopBar() {
         binding.playerView.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
-                binding.topOverlay.visibility = visibility
+                if (isLocked || isInPictureInPictureMode) {
+                    binding.topOverlay.visibility = View.GONE
+                } else {
+                    binding.topOverlay.visibility = visibility
+                }
             }
         )
         binding.btnBack.setOnClickListener { finish() }
+        binding.btnSpeed.setOnClickListener { showSpeedDialog() }
+        binding.btnPip.setOnClickListener { enterPipMode() }
+        binding.btnLock.setOnClickListener { toggleChildLock(true) }
+        binding.btnUnlock.setOnClickListener { toggleChildLock(false) }
         binding.btnDownload.setOnClickListener { triggerDownload() }
-        binding.btnDelete.setOnClickListener {
-            isRemoved = true
-            CoroutineScope(Dispatchers.IO).launch {
-                AppDatabase.getInstance(applicationContext).videoDao().deleteById(videoId)
+    }
+
+    private fun toggleChildLock(lock: Boolean) {
+        isLocked = lock
+        handler.removeCallbacks(hideUnlockButtonRunnable)
+        if (lock) {
+            binding.playerView.useController = false
+            binding.playerView.hideController()
+            binding.topOverlay.visibility = View.GONE
+            showUnlockButtonTemporarily()
+        } else {
+            binding.btnUnlock.visibility = View.GONE
+            binding.playerView.useController = true
+            binding.playerView.showController()
+        }
+    }
+
+    private fun showUnlockButtonTemporarily() {
+        binding.btnUnlock.visibility = View.VISIBLE
+        handler.removeCallbacks(hideUnlockButtonRunnable)
+        handler.postDelayed(hideUnlockButtonRunnable, 2_500L)
+    }
+
+    private fun showSpeedDialog() {
+        val labels = SPEED_OPTIONS.map { "${it}x" }.toTypedArray()
+        val checkedIdx = SPEED_OPTIONS.indexOfFirst { it == selectedSpeed }.coerceAtLeast(2)
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.dialog_speed_title))
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                selectedSpeed = SPEED_OPTIONS[which]
+                binding.btnSpeed.text = "${selectedSpeed}x"
+                player?.setPlaybackSpeed(selectedSpeed)
+                dialog.dismiss()
             }
-            Toast.makeText(this, getString(R.string.msg_deleted), Toast.LENGTH_SHORT).show()
-            finish()
+            .show()
+    }
+
+    private fun enterPipMode() {
+        if (isLocked) return
+        val builder = PictureInPictureParams.Builder()
+            .setActions(emptyList())
+
+        if (currentVideoWidth > 0 && currentVideoHeight > 0) {
+            val ratio = currentVideoWidth.toFloat() / currentVideoHeight.toFloat()
+            val clamped = ratio.coerceIn(1f / 2.39f, 2.39f)
+            val w = (clamped * 1000).toInt().coerceAtLeast(1)
+            builder.setAspectRatio(Rational(w, 1000))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(true)
+        }
+        enterPictureInPictureMode(builder.build())
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!isLocked && player?.isPlaying == true) {
+            enterPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            binding.topOverlay.visibility = View.GONE
+            binding.btnUnlock.visibility = View.GONE
+            binding.speedIndicator.visibility = View.GONE
+            binding.seekLeftIndicator.visibility = View.GONE
+            binding.seekRightIndicator.visibility = View.GONE
+            binding.playerView.useController = false
+            binding.playerView.hideController()
+        } else {
+            binding.playerView.useController = !isLocked
+            if (!isLocked) {
+                binding.playerView.showController()
+            }
         }
     }
 
@@ -120,6 +254,10 @@ class PlayerActivity : AppCompatActivity() {
                 override fun onDown(e: MotionEvent): Boolean = true
 
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    if (isLocked) {
+                        showUnlockButtonTemporarily()
+                        return true
+                    }
                     if (binding.playerView.isControllerFullyVisible) {
                         binding.playerView.hideController()
                     } else {
@@ -129,12 +267,14 @@ class PlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (isLocked) return true
                     val direction = if (e.x < binding.playerView.width / 2f) -1 else 1
                     performAccumulativeSeek(direction)
                     return true
                 }
 
                 override fun onLongPress(e: MotionEvent) {
+                    if (isLocked) return
                     val exo = player ?: return
                     isLongPressing = true
                     exo.setPlaybackSpeed(2.0f)
@@ -149,7 +289,7 @@ class PlayerActivity : AppCompatActivity() {
                     event.actionMasked == MotionEvent.ACTION_CANCEL) && isLongPressing
             ) {
                 isLongPressing = false
-                player?.setPlaybackSpeed(1.0f)
+                player?.setPlaybackSpeed(selectedSpeed)
                 binding.speedIndicator.visibility = View.GONE
                 return@setOnTouchListener true
             }
@@ -199,6 +339,7 @@ class PlayerActivity : AppCompatActivity() {
                 return@launch
             }
             currentItem = item
+            updateDownloadButtonAppearance(item.isDownloaded)
 
             val localUri = item.localPath?.takeIf { item.isDownloaded && isLocalUriAccessible(it) }
             val readySrc = localUri ?: item.videoUrl
@@ -209,6 +350,15 @@ class PlayerActivity : AppCompatActivity() {
                 extractAndPlay(item)
             }
         }
+    }
+
+    private fun updateDownloadButtonAppearance(isDownloaded: Boolean) {
+        val tintColor = if (isDownloaded) {
+            Color.parseColor("#42A5F5")
+        } else {
+            Color.WHITE
+        }
+        ImageViewCompat.setImageTintList(binding.btnDownload, ColorStateList.valueOf(tintColor))
     }
 
     private fun isLocalUriAccessible(uriString: String): Boolean {
@@ -241,14 +391,16 @@ class PlayerActivity : AppCompatActivity() {
                 return@launch
             }
 
-            AppDatabase.getInstance(applicationContext).videoDao().updateVideoUrl(
+            AppDatabase.getInstance(applicationContext).videoDao().updateVideoMetadata(
                 id = item.id,
                 videoUrl = extracted.videoUrl,
-                title = extracted.title
+                title = extracted.title,
+                thumbnailUrl = extracted.thumbnailUrl
             )
             currentItem = item.copy(
                 videoUrl = extracted.videoUrl,
-                title = extracted.title ?: item.title
+                title = extracted.title ?: item.title,
+                thumbnailUrl = extracted.thumbnailUrl ?: item.thumbnailUrl
             )
             startPlayback(extracted.videoUrl, item.positionMs)
         }
@@ -260,12 +412,20 @@ class PlayerActivity : AppCompatActivity() {
         player = exo
         binding.playerView.player = exo
         exo.setMediaItem(MediaItem.fromUri(mediaUri))
+        exo.setPlaybackSpeed(selectedSpeed)
 
         if (resumePositionMs > 0L) {
             exo.seekTo(resumePositionMs)
         }
 
         exo.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width <= 0 || videoSize.height <= 0) return
+                currentVideoWidth = videoSize.width
+                currentVideoHeight = videoSize.height
+                applyOrientationForVideo(videoSize.width, videoSize.height)
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     onPlaybackEnded()
@@ -296,6 +456,18 @@ class PlayerActivity : AppCompatActivity() {
         exo.playWhenReady = true
         handler.removeCallbacks(progressSaverRunnable)
         handler.postDelayed(progressSaverRunnable, PROGRESS_SAVE_INTERVAL_MS)
+    }
+
+    private fun applyOrientationForVideo(width: Int, height: Int) {
+        if (!AppPreferences.isAutoRotateByVideoEnabled(this)) return
+        val target = if (width > height) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
+        if (requestedOrientation != target) {
+            requestedOrientation = target
+        }
     }
 
     private fun onPlaybackEnded() {
@@ -336,9 +508,20 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
         if (item.isDownloaded) {
-            Toast.makeText(this, getString(R.string.msg_already_downloaded), Toast.LENGTH_SHORT).show()
+            AlertDialog.Builder(this)
+                .setTitle(getString(R.string.dialog_duplicate_download_title))
+                .setMessage(getString(R.string.dialog_duplicate_download_message))
+                .setPositiveButton(getString(R.string.dialog_download_again)) { _, _ ->
+                    enqueueDownloadNow(item, url)
+                }
+                .setNegativeButton(getString(R.string.btn_cancel), null)
+                .show()
             return
         }
+        enqueueDownloadNow(item, url)
+    }
+
+    private fun enqueueDownloadNow(item: VideoEntity, url: String) {
         lifecycleScope.launch {
             DownloadHelper.enqueueDownload(
                 context = applicationContext,
@@ -346,6 +529,7 @@ class PlayerActivity : AppCompatActivity() {
                 videoUrl = url,
                 title = item.title
             )
+            updateDownloadButtonAppearance(true)
             Toast.makeText(
                 this@PlayerActivity,
                 getString(R.string.msg_download_started),
@@ -357,6 +541,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun releasePlayer() {
         handler.removeCallbacks(progressSaverRunnable)
         handler.removeCallbacks(hideSeekOverlayRunnable)
+        handler.removeCallbacks(hideUnlockButtonRunnable)
         player?.release()
         player = null
     }
@@ -364,13 +549,18 @@ class PlayerActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         saveProgressAsync()
-        player?.pause()
+        if (!isInPictureInPictureMode) {
+            player?.pause()
+        }
     }
 
     override fun onStop() {
         super.onStop()
         saveProgressAsync()
         handler.removeCallbacks(progressSaverRunnable)
+        if (isInPictureInPictureMode) {
+            player?.pause()
+        }
     }
 
     override fun onStart() {

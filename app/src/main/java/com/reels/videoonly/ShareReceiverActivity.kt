@@ -14,9 +14,18 @@ class ShareReceiverActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
+    }
 
-        val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT)
-            ?: intent?.getStringExtra(Intent.EXTRA_SUBJECT)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        val sharedText = incoming?.getStringExtra(Intent.EXTRA_TEXT)
+            ?: incoming?.getStringExtra(Intent.EXTRA_SUBJECT)
+            ?: incoming?.dataString
         val url = VideoExtractor.extractFirstUrl(sharedText)
 
         if (url == null) {
@@ -32,6 +41,7 @@ class ShareReceiverActivity : AppCompatActivity() {
             startActivity(
                 Intent(this@ShareReceiverActivity, PlayerActivity::class.java)
                     .putExtra(PlayerActivity.EXTRA_VIDEO_ID, id)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             )
             finish()
         }

@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ReelsOnly</string>
-    <string name="hint_paste_url">Dán link Facebook Reels hoặc video…</string>
-    <string name="btn_paste">Dán</string>
-    <string name="btn_play">Phát</string>
+    <string name="app_name">Video Facebook Downloader</string>
+    <string name="hint_paste_url">Dán link Facebook Reels / Video vào đây…</string>
+    <string name="btn_paste">Dán link</string>
     <string name="btn_settings">Cài đặt</string>
+    <string name="btn_select">Chọn</string>
+    <string name="btn_select_all">Chọn tất cả</string>
+    <string name="btn_cancel">Hủy</string>
+    <string name="btn_delete_selected">Xóa (%1$d)</string>
     <string name="sort_newest">Mới nhất</string>
     <string name="sort_oldest">Cũ nhất</string>
-    <string name="empty_list">Chưa có video nào.\nChia sẻ link từ Facebook hoặc dán link ở trên.</string>
+    <string name="empty_list">Chưa có video nào.\nChia sẻ link từ Facebook hoặc dán link ở trên để tự động phát.</string>
     <string name="status_not_watched">Chưa xem</string>
-    <string name="badge_offline">Offline</string>
+    <string name="badge_offline">Đã tải</string>
     <string name="speed_2x">⏩ 2.0x</string>
     <string name="loading_extract">Đang trích xuất video…</string>
     <string name="settings_title">Cài đặt</string>
@@ -19,6 +22,8 @@
     <string name="settings_seek_20s">20 giây</string>
     <string name="settings_auto_delete_title">Tự động xóa link sau khi xem xong</string>
     <string name="settings_auto_delete_desc">Xóa khỏi danh sách khi phát hết video</string>
+    <string name="settings_auto_rotate_title">Tự động xoay theo video</string>
+    <string name="settings_auto_rotate_desc">Video dọc quay dọc, video ngang quay ngang (độc lập với hệ thống)</string>
     <string name="msg_clipboard_empty">Bảng nhớ tạm không có link hợp lệ</string>
     <string name="error_invalid_link">Link không hợp lệ</string>
     <string name="error_extract_failed">Không trích xuất được nguồn video</string>
@@ -26,10 +31,24 @@
     <string name="msg_extracting">Đang lấy link video…</string>
     <string name="msg_wait_for_extract">Vui lòng đợi trích xuất video xong</string>
     <string name="msg_download_started">Đang tải về Movies/ReelsOnly…</string>
-    <string name="msg_already_downloaded">Video đã được tải về máy</string>
     <string name="msg_deleted">Đã xóa khỏi danh sách</string>
+    <string name="msg_deleted_count">Đã xóa %1$d mục</string>
     <string name="msg_auto_deleted">Xem xong, đã tự động xóa link</string>
+    <string name="msg_screen_locked">Đã khóa màn hình. Chạm biểu tượng khóa để mở.</string>
+    <string name="dialog_duplicate_download_title">Video đã được tải trước đó</string>
+    <string name="dialog_duplicate_download_message">Video này đã tồn tại trong máy. Bạn có muốn tải lại thêm một bản nữa không?</string>
+    <string name="dialog_download_again">Tải lại</string>
+    <string name="dialog_delete_title">Xác nhận xóa</string>
+    <string name="dialog_delete_message">Bạn muốn xóa %1$d mục đã chọn khỏi danh sách?</string>
+    <string name="dialog_delete_file_checkbox">Xóa luôn file video đã tải trong máy</string>
+    <string name="dialog_delete_confirm">Xóa</string>
+    <string name="dialog_speed_title">Tốc độ phát</string>
     <string name="cd_back">Quay lại</string>
     <string name="cd_download">Tải xuống</string>
     <string name="cd_delete">Xóa</string>
+    <string name="cd_pip">Hình trong hình (PiP)</string>
+    <string name="cd_lock">Khóa màn hình</string>
+    <string name="cd_unlock">Mở khóa màn hình</string>
+    <string name="cd_speed">Tốc độ phát</string>
+    <string name="cd_thumbnail">Ảnh thu nhỏ video</string>
 </resources>

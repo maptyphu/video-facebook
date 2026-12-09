@@ -20,7 +20,8 @@ import kotlin.coroutines.resume
 
 data class ExtractionResult(
     val videoUrl: String,
-    val title: String? = null
+    val title: String? = null,
+    val thumbnailUrl: String? = null
 )
 
 object VideoExtractor {
@@ -42,6 +43,8 @@ object VideoExtractor {
     )
     private val htmlTitlePattern =
         Regex("<meta[^>]+property=\"og:title\"[^>]+content=\"([^\"]*)\"")
+    private val htmlThumbPattern =
+        Regex("<meta[^>]+property=\"og:image\"[^>]+content=\"([^\"]*)\"")
 
     fun extractFirstUrl(rawText: String?): String? {
         if (rawText.isNullOrBlank()) return null
@@ -159,7 +162,12 @@ object VideoExtractor {
                         }
                         var titleMeta = document.querySelector('meta[property="og:title"]');
                         var title = (titleMeta && titleMeta.content) ? titleMeta.content : (document.title || '');
-                        return JSON.stringify({ videoUrl: videoUrl, title: title });
+                        var thumbMeta = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
+                        var thumb = (thumbMeta && thumbMeta.content) ? thumbMeta.content : '';
+                        if (!thumb && videos.length > 0 && videos[0].poster) {
+                            thumb = videos[0].poster;
+                        }
+                        return JSON.stringify({ videoUrl: videoUrl, title: title, thumbnailUrl: thumb });
                     })();
                 """.trimIndent()
 
@@ -227,7 +235,14 @@ object VideoExtractor {
             val videoUrl = obj.optString("videoUrl", "").trim()
             if (videoUrl.startsWith("http")) {
                 val title = obj.optString("title", "").trim().takeIf { it.isNotBlank() }?.take(120)
-                ExtractionResult(videoUrl = unescapeUrl(videoUrl), title = title)
+                val thumb = obj.optString("thumbnailUrl", "").trim()
+                    .takeIf { it.startsWith("http") }
+                    ?.let { unescapeUrl(it) }
+                ExtractionResult(
+                    videoUrl = unescapeUrl(videoUrl),
+                    title = title,
+                    thumbnailUrl = thumb
+                )
             } else {
                 null
             }
@@ -255,8 +270,11 @@ object VideoExtractor {
         val title = htmlTitlePattern.find(html)?.groupValues?.get(1)
             ?.let { unescapeUrl(it).take(120) }
             ?.takeIf { it.isNotBlank() }
+        val thumb = htmlThumbPattern.find(html)?.groupValues?.get(1)
+            ?.let { unescapeUrl(it) }
+            ?.takeIf { it.startsWith("http") }
 
-        return ExtractionResult(videoUrl = rawVideo, title = title)
+        return ExtractionResult(videoUrl = rawVideo, title = title, thumbnailUrl = thumb)
     }
 
     private fun fetchHtml(url: String): String? {

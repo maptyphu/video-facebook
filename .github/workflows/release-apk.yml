@@ -35,13 +35,13 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Prepare APK for release
-        run: cp app/build/outputs/apk/debug/app-debug.apk reels-only.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk video-facebook-downloader.apk
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: reels-only-apk
-          path: reels-only.apk
+          name: video-facebook-downloader-apk
+          path: video-facebook-downloader.apk
 
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
@@ -49,6 +49,6 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Video Facebook Downloader Latest Build' }}
           body: "Automated Android Debug APK build from commit ${{ github.sha }}."
-          files: reels-only.apk
+          files: video-facebook-downloader.apk
           prerelease: false
           make_latest: true

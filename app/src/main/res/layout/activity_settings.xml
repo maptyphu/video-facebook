@@ -3,16 +3,18 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0F0F12"
+    android:background="#F6FAFF"
     android:orientation="vertical">
 
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="#FFFFFF"
         app:navigationIcon="@android:drawable/ic_menu_revert"
+        app:navigationIconTint="#1E88E5"
         app:title="@string/settings_title"
-        app:titleTextColor="#FFFFFF" />
+        app:titleTextColor="#1A1C20" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -24,7 +26,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/settings_seek_step_title"
-            android:textColor="#FFFFFF"
+            android:textColor="#1A1C20"
             android:textSize="16sp"
             android:textStyle="bold" />
 
@@ -40,28 +42,28 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/settings_seek_10s"
-                android:textColor="#E2E2EA" />
+                android:textColor="#2C3038" />
 
             <RadioButton
                 android:id="@+id/radio15s"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/settings_seek_15s"
-                android:textColor="#E2E2EA" />
+                android:textColor="#2C3038" />
 
             <RadioButton
                 android:id="@+id/radio20s"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/settings_seek_20s"
-                android:textColor="#E2E2EA" />
+                android:textColor="#2C3038" />
         </RadioGroup>
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginVertical="20dp"
-            android:background="#262630" />
+            android:background="#DCE9F9" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -79,7 +81,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/settings_auto_delete_title"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#1A1C20"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
@@ -88,12 +90,53 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="@string/settings_auto_delete_desc"
-                    android:textColor="#8A8A99"
+                    android:textColor="#5F6368"
                     android:textSize="13sp" />
             </LinearLayout>
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switchAutoDelete"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="20dp"
+            android:background="#DCE9F9" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_auto_rotate_title"
+                    android:textColor="#1A1C20"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/settings_auto_rotate_desc"
+                    android:textColor="#5F6368"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchAutoRotate"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>

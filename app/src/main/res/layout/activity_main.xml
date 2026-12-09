@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0F0F12"
+    android:background="#F6FAFF"
     android:orientation="vertical"
     android:padding="16dp">
 
@@ -16,26 +16,85 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:text="@string/app_name"
-            android:textColor="#FFFFFF"
-            android:textSize="22sp"
+            android:textColor="#0D47A1"
+            android:textSize="19sp"
             android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSelect"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="@string/btn_select"
+            android:textColor="#1E88E5" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSort"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
             android:text="@string/sort_newest"
-            android:textColor="#9BB8FF" />
+            android:textColor="#1E88E5" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSettings"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
             android:text="@string/btn_settings"
-            android:textColor="#9BB8FF" />
+            android:textColor="#1E88E5" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/selectionBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="#E3F2FD"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="4dp"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSelectAll"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_select_all"
+            android:textColor="#0D47A1" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCancelSelection"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_cancel"
+            android:textColor="#5F6368" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDeleteSelected"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#E53935"
+            android:text="@string/dialog_delete_confirm"
+            android:textColor="#FFFFFF" />
     </LinearLayout>
 
     <LinearLayout
@@ -50,30 +109,24 @@
             android:layout_width="0dp"
             android:layout_height="48dp"
             android:layout_weight="1"
-            android:background="#1B1B22"
+            android:background="#FFFFFF"
             android:hint="@string/hint_paste_url"
             android:importantForAutofill="no"
             android:inputType="textUri"
-            android:paddingHorizontal="12dp"
+            android:paddingHorizontal="14dp"
             android:singleLine="true"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#777786"
+            android:textColor="#1A1C20"
+            android:textColorHint="#8A94A6"
             android:textSize="14sp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnPaste"
-            style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
             android:layout_height="48dp"
             android:layout_marginStart="8dp"
-            android:text="@string/btn_paste" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnAddAndPlay"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginStart="8dp"
-            android:text="@string/btn_play" />
+            android:backgroundTint="#1E88E5"
+            android:text="@string/btn_paste"
+            android:textColor="#FFFFFF" />
     </LinearLayout>
 
     <FrameLayout
@@ -98,7 +151,7 @@
             android:lineSpacingExtra="6dp"
             android:padding="24dp"
             android:text="@string/empty_list"
-            android:textColor="#7D7D8C"
+            android:textColor="#6E7B8B"
             android:textSize="15sp"
             android:visibility="gone" />
     </FrameLayout>

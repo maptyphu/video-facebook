@@ -8,6 +8,7 @@ object AppPreferences {
     private const val KEY_SEEK_STEP_SECONDS = "seek_step_seconds"
     private const val KEY_AUTO_DELETE = "auto_delete_on_finish"
     private const val KEY_SORT_NEWEST = "sort_newest_first"
+    private const val KEY_AUTO_ROTATE_BY_VIDEO = "auto_rotate_by_video"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -34,5 +35,12 @@ object AppPreferences {
 
     fun setSortNewestFirst(context: Context, newestFirst: Boolean) {
         prefs(context).edit { putBoolean(KEY_SORT_NEWEST, newestFirst) }
+    }
+
+    fun isAutoRotateByVideoEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_ROTATE_BY_VIDEO, true)
+
+    fun setAutoRotateByVideoEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(KEY_AUTO_ROTATE_BY_VIDEO, enabled) }
     }
 }

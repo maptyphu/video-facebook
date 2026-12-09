@@ -35,5 +35,10 @@ class SettingsActivity : AppCompatActivity() {
         binding.switchAutoDelete.setOnCheckedChangeListener { _, isChecked ->
             AppPreferences.setAutoDeleteEnabled(this, isChecked)
         }
+
+        binding.switchAutoRotate.isChecked = AppPreferences.isAutoRotateByVideoEnabled(this)
+        binding.switchAutoRotate.setOnCheckedChangeListener { _, isChecked ->
+            AppPreferences.setAutoRotateByVideoEnabled(this, isChecked)
+        }
     }
 }
