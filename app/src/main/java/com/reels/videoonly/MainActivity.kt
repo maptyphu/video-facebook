@@ -32,6 +32,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -68,18 +71,25 @@ class MainActivity : AppCompatActivity() {
     private fun setupRecyclerView() {
         adapter = VideoAdapter(
             onPlayClick = { openPlayer(it.id) },
-            onDownloadClick = { downloadVideo(it) },
-            onDeleteClick = { confirmDeleteItems(listOf(it)) },
             onSelectionChanged = { selected ->
-                binding.btnDeleteSelected.text = getString(R.string.btn_delete_selected, selected.size)
-                binding.btnDeleteSelected.isEnabled = selected.isNotEmpty()
-            },
-            onLongPressItem = { item ->
-                enterSelectionMode(initialId = item.id)
+                updateSelectionButtons(selected.size)
             }
         )
         binding.recyclerVideos.layoutManager = LinearLayoutManager(this)
         binding.recyclerVideos.adapter = adapter
+        updateSelectionButtons(0)
+    }
+
+    private fun updateSelectionButtons(count: Int) {
+        if (count > 0) {
+            binding.selectionBar.visibility = View.VISIBLE
+            binding.btnDownloadSelected.text = getString(R.string.btn_download_count, count)
+            binding.btnDeleteSelected.text = getString(R.string.btn_delete_selected, count)
+        } else {
+            binding.selectionBar.visibility = View.GONE
+            binding.btnDownloadSelected.text = getString(R.string.btn_download_action)
+            binding.btnDeleteSelected.text = getString(R.string.btn_delete_action)
+        }
     }
 
     private fun setupInputControls() {
@@ -131,41 +141,31 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 
-        binding.btnSelect.setOnClickListener {
-            if (adapter.isSelectionMode) {
-                exitSelectionMode()
-            } else {
-                enterSelectionMode(initialId = null)
-            }
-        }
-
         binding.btnSelectAll.setOnClickListener {
             adapter.selectAll()
         }
 
         binding.btnCancelSelection.setOnClickListener {
-            exitSelectionMode()
+            adapter.clearSelection()
+        }
+
+        binding.btnDownloadSelected.setOnClickListener {
+            val items = adapter.getSelectedItems()
+            if (items.isEmpty()) {
+                Toast.makeText(this, getString(R.string.msg_select_at_least_one), Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            prepareAndConfirmDownloads(items)
         }
 
         binding.btnDeleteSelected.setOnClickListener {
             val items = adapter.getSelectedItems()
-            if (items.isNotEmpty()) {
-                confirmDeleteItems(items)
+            if (items.isEmpty()) {
+                Toast.makeText(this, getString(R.string.msg_select_at_least_one), Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
             }
+            confirmDeleteItems(items)
         }
-    }
-
-    private fun enterSelectionMode(initialId: Long?) {
-        binding.selectionBar.visibility = View.VISIBLE
-        adapter.setSelectionMode(true)
-        if (initialId != null) {
-            adapter.toggleSelection(initialId)
-        }
-    }
-
-    private fun exitSelectionMode() {
-        binding.selectionBar.visibility = View.GONE
-        adapter.setSelectionMode(false)
     }
 
     private fun updateSortButtonText() {
@@ -196,51 +196,154 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun downloadVideo(item: VideoEntity) {
-        if (item.isDownloaded) {
-            AlertDialog.Builder(this)
-                .setTitle(getString(R.string.dialog_duplicate_download_title))
-                .setMessage(getString(R.string.dialog_duplicate_download_message))
-                .setPositiveButton(getString(R.string.dialog_download_again)) { _, _ ->
-                    performDownload(item)
+    private data class ResolvedDownload(
+        val item: VideoEntity,
+        val directUrl: String?,
+        val title: String,
+        val sizeBytes: Long
+    )
+
+    private fun prepareAndConfirmDownloads(items: List<VideoEntity>) {
+        val progressDialog = AlertDialog.Builder(this)
+            .setMessage(getString(R.string.msg_checking_video_info))
+            .setCancelable(false)
+            .show()
+
+        lifecycleScope.launch {
+            val dao = AppDatabase.getInstance(applicationContext).videoDao()
+            val resolvedList = items.map { item ->
+                var directUrl = item.videoUrl
+                var title = item.title
+                if (directUrl.isNullOrBlank()) {
+                    val extracted = VideoExtractor.extract(applicationContext, item.sourceUrl)
+                    if (extracted != null) {
+                        directUrl = extracted.videoUrl
+                        title = extracted.title ?: title
+                        dao.updateVideoMetadata(
+                            item.id,
+                            extracted.videoUrl,
+                            extracted.title,
+                            extracted.thumbnailUrl
+                        )
+                    }
+                }
+                val sizeBytes = if (!directUrl.isNullOrBlank()) {
+                    withContext(Dispatchers.IO) { fetchContentLength(directUrl) }
+                } else {
+                    -1L
+                }
+                ResolvedDownload(
+                    item = item,
+                    directUrl = directUrl,
+                    title = title?.takeIf { it.isNotBlank() } ?: "Video Facebook #${item.id}",
+                    sizeBytes = sizeBytes
+                )
+            }
+
+            if (isFinishing || isDestroyed) return@launch
+            progressDialog.dismiss()
+
+            val validDownloads = resolvedList.filter { !it.directUrl.isNullOrBlank() }
+            if (validDownloads.isEmpty()) {
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.error_extract_failed),
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+
+            val summaryBuilder = StringBuilder()
+            var totalBytes = 0L
+            var hasUnknown = false
+            validDownloads.forEach { res ->
+                val sizeLabel = if (res.sizeBytes > 0L) {
+                    totalBytes += res.sizeBytes
+                    formatFileSize(res.sizeBytes)
+                } else {
+                    hasUnknown = true
+                    getString(R.string.size_unknown)
+                }
+                val downloadedTag = if (res.item.isDownloaded) " (${getString(R.string.badge_offline)})" else ""
+                summaryBuilder.append("• ${res.title}$downloadedTag\n   $sizeLabel\n\n")
+            }
+            if (totalBytes > 0L) {
+                val approxPrefix = if (hasUnknown) "~" else ""
+                summaryBuilder.append("Tổng dung lượng: $approxPrefix${formatFileSize(totalBytes)}")
+            }
+
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle(getString(R.string.dialog_confirm_download_title, validDownloads.size))
+                .setMessage(summaryBuilder.toString().trim())
+                .setPositiveButton(getString(R.string.dialog_confirm_download_btn)) { _, _ ->
+                    enqueueBatchDownloads(validDownloads)
                 }
                 .setNegativeButton(getString(R.string.btn_cancel), null)
                 .show()
-            return
         }
-        performDownload(item)
     }
 
-    private fun performDownload(item: VideoEntity) {
+    private fun enqueueBatchDownloads(list: List<ResolvedDownload>) {
         lifecycleScope.launch {
-            val dao = AppDatabase.getInstance(applicationContext).videoDao()
-            val directUrl = item.videoUrl ?: run {
-                Toast.makeText(this@MainActivity, getString(R.string.msg_extracting), Toast.LENGTH_SHORT).show()
-                val extracted = VideoExtractor.extract(applicationContext, item.sourceUrl)
-                if (extracted == null) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        getString(R.string.error_extract_failed),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    return@launch
-                }
-                dao.updateVideoMetadata(item.id, extracted.videoUrl, extracted.title, extracted.thumbnailUrl)
-                extracted.videoUrl
+            list.forEach { res ->
+                val url = res.directUrl ?: return@forEach
+                DownloadHelper.enqueueDownload(
+                    context = applicationContext,
+                    videoId = res.item.id,
+                    videoUrl = url,
+                    title = res.title
+                )
             }
-
-            DownloadHelper.enqueueDownload(
-                context = applicationContext,
-                videoId = item.id,
-                videoUrl = directUrl,
-                title = item.title
-            )
+            adapter.clearSelection()
             Toast.makeText(
                 this@MainActivity,
                 getString(R.string.msg_download_started),
                 Toast.LENGTH_SHORT
             ).show()
         }
+    }
+
+    private fun fetchContentLength(url: String): Long {
+        return try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                setRequestProperty("User-Agent", VideoExtractor.MOBILE_USER_AGENT)
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+            }
+            val len = conn.contentLengthLong
+            conn.disconnect()
+            if (len > 0L) {
+                len
+            } else {
+                val rangeConn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", VideoExtractor.MOBILE_USER_AGENT)
+                    setRequestProperty("Range", "bytes=0-0")
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    instanceFollowRedirects = true
+                }
+                val contentRange = rangeConn.getHeaderField("Content-Range")
+                val fallbackLen = contentRange?.substringAfterLast('/')?.toLongOrNull()
+                    ?: rangeConn.contentLengthLong
+                rangeConn.disconnect()
+                fallbackLen
+            }
+        } catch (_: Throwable) {
+            -1L
+        }
+    }
+
+    private fun formatFileSize(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+        val gb = mb / 1024.0
+        return String.format(Locale.US, "%.2f GB", gb)
     }
 
     private fun confirmDeleteItems(items: List<VideoEntity>) {
@@ -288,9 +391,7 @@ class MainActivity : AppCompatActivity() {
                     .videoDao()
                     .deleteByIds(items.map { it.id })
             }
-            if (adapter.isSelectionMode) {
-                exitSelectionMode()
-            }
+            adapter.clearSelection()
             Toast.makeText(
                 this@MainActivity,
                 getString(R.string.msg_deleted_count, items.size),

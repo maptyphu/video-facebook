@@ -1,11 +1,8 @@
 package com.reels.videoonly
 
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -20,25 +17,11 @@ import java.util.concurrent.TimeUnit
 
 class VideoAdapter(
     private val onPlayClick: (VideoEntity) -> Unit,
-    private val onDownloadClick: (VideoEntity) -> Unit,
-    private val onDeleteClick: (VideoEntity) -> Unit,
-    private val onSelectionChanged: (Set<Long>) -> Unit,
-    private val onLongPressItem: (VideoEntity) -> Unit
+    private val onSelectionChanged: (Set<Long>) -> Unit
 ) : ListAdapter<VideoEntity, VideoAdapter.VideoViewHolder>(DiffCallback) {
 
     private val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
-    var isSelectionMode: Boolean = false
-        private set
     private val selectedIds = linkedSetOf<Long>()
-
-    fun setSelectionMode(enabled: Boolean) {
-        isSelectionMode = enabled
-        if (!enabled) {
-            selectedIds.clear()
-        }
-        notifyDataSetChanged()
-        onSelectionChanged(selectedIds.toSet())
-    }
 
     fun toggleSelection(id: Long) {
         if (selectedIds.contains(id)) {
@@ -48,6 +31,12 @@ class VideoAdapter(
         }
         notifyDataSetChanged()
         onSelectionChanged(selectedIds.toSet())
+    }
+
+    fun clearSelection() {
+        selectedIds.clear()
+        notifyDataSetChanged()
+        onSelectionChanged(emptySet())
     }
 
     fun selectAll() {
@@ -116,47 +105,19 @@ class VideoAdapter(
 
             binding.tvOfflineBadge.visibility = if (item.isDownloaded) View.VISIBLE else View.GONE
 
-            val downloadTint = if (item.isDownloaded) {
-                Color.parseColor("#1E88E5")
-            } else {
-                Color.parseColor("#6E7B8B")
-            }
-            ImageViewCompat.setImageTintList(binding.btnDownload, ColorStateList.valueOf(downloadTint))
-
-            if (isSelectionMode) {
-                binding.cbSelect.visibility = View.VISIBLE
-                binding.cbSelect.isChecked = selectedIds.contains(item.id)
-                binding.btnDownload.visibility = View.GONE
-                binding.btnDelete.visibility = View.GONE
-            } else {
-                binding.cbSelect.visibility = View.GONE
-                binding.btnDownload.visibility = View.VISIBLE
-                binding.btnDelete.visibility = View.VISIBLE
-            }
-
+            binding.cbSelect.isChecked = selectedIds.contains(item.id)
             binding.cbSelect.setOnClickListener {
                 toggleSelection(item.id)
             }
 
             binding.root.setOnClickListener {
-                if (isSelectionMode) {
-                    toggleSelection(item.id)
-                } else {
-                    onPlayClick(item)
-                }
+                onPlayClick(item)
             }
 
             binding.root.setOnLongClickListener {
-                if (!isSelectionMode) {
-                    onLongPressItem(item)
-                } else {
-                    toggleSelection(item.id)
-                }
+                toggleSelection(item.id)
                 true
             }
-
-            binding.btnDownload.setOnClickListener { onDownloadClick(item) }
-            binding.btnDelete.setOnClickListener { onDeleteClick(item) }
         }
 
         private fun formatTime(ms: Long): String {

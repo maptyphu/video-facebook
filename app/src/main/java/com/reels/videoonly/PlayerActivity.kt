@@ -32,6 +32,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -193,8 +194,9 @@ class PlayerActivity : AppCompatActivity() {
             }
         )
         binding.btnBack.setOnClickListener { finish() }
-        binding.btnSpeed.setOnClickListener { showSpeedDialog() }
         binding.btnPip.setOnClickListener { enterPipMode() }
+        binding.btnQuality.setOnClickListener { showQualityDialog() }
+        binding.btnSpeed.setOnClickListener { showSpeedDialog() }
         binding.btnLock.setOnClickListener { toggleChildLock(true) }
         binding.btnUnlock.setOnClickListener { toggleChildLock(false) }
     }
@@ -229,6 +231,61 @@ class PlayerActivity : AppCompatActivity() {
                 selectedSpeed = SPEED_OPTIONS[which]
                 binding.btnSpeed.text = "${selectedSpeed}x"
                 player?.setPlaybackSpeed(selectedSpeed)
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showQualityDialog() {
+        val exo = player ?: return
+        data class QualityOption(
+            val label: String,
+            val height: Int,
+            val override: TrackSelectionOverride?
+        )
+
+        val options = mutableListOf(
+            QualityOption(getString(R.string.quality_auto), 0, null)
+        )
+        val seenHeights = mutableSetOf<Int>()
+        var currentSelectedHeight = 0
+
+        for (group in exo.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val format = group.getTrackFormat(i)
+                val h = format.height
+                if (h > 0 && seenHeights.add(h)) {
+                    val fps = if (format.frameRate > 0f) " ${format.frameRate.toInt()}fps" else ""
+                    options.add(
+                        QualityOption(
+                            label = "${h}p$fps",
+                            height = h,
+                            override = TrackSelectionOverride(group.mediaTrackGroup, i)
+                        )
+                    )
+                }
+                if (group.isTrackSelected(i) && exo.trackSelectionParameters.overrides.isNotEmpty() && h > 0) {
+                    currentSelectedHeight = h
+                }
+            }
+        }
+
+        val sorted = listOf(options.first()) + options.drop(1).sortedByDescending { it.height }
+        val labels = sorted.map { it.label }.toTypedArray()
+        val checkedIdx = sorted.indexOfFirst { it.height == currentSelectedHeight }.coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.dialog_quality_title))
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                val chosen = sorted[which]
+                val builder = exo.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                if (chosen.override != null) {
+                    builder.addOverride(chosen.override)
+                }
+                exo.trackSelectionParameters = builder.build()
                 dialog.dismiss()
             }
             .show()

@@ -52,28 +52,39 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSpeed"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:minWidth="48dp"
-                android:paddingHorizontal="8dp"
-                android:text="1.0x"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
             <ImageButton
                 android:id="@+id/btnPip"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:layout_marginStart="4dp"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_pip"
                 android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_pip_custom" />
+
+            <ImageButton
+                android:id="@+id/btnQuality"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:layout_marginStart="12dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_quality"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_quality_hd" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSpeed"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="50dp"
+                android:layout_marginStart="12dp"
+                android:minWidth="56dp"
+                android:paddingHorizontal="8dp"
+                android:text="1.0x"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </FrameLayout>
 
