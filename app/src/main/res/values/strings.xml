@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Video Facebook Downloader</string>
-    <string name="hint_paste_url">Dán link Facebook Reels / Video vào đây…</string>
+    <string name="app_name">Video Facebook</string>
+    <string name="hint_paste_url">Dán link Video Facebook vào đây…</string>
     <string name="btn_paste">Dán link</string>
     <string name="btn_settings">Cài đặt</string>
     <string name="btn_select">Chọn</string>
@@ -20,18 +20,22 @@
     <string name="settings_seek_10s">10 giây</string>
     <string name="settings_seek_15s">15 giây</string>
     <string name="settings_seek_20s">20 giây</string>
+    <string name="settings_download_location_title">Thư mục lưu video tải xuống</string>
+    <string name="settings_download_root">sdcard/Download (Mặc định)</string>
+    <string name="settings_download_subfolder">sdcard/Download/VideoFacebook</string>
+    <string name="settings_download_movies">sdcard/Movies/VideoFacebook</string>
     <string name="settings_auto_delete_title">Tự động xóa link sau khi xem xong</string>
     <string name="settings_auto_delete_desc">Xóa khỏi danh sách khi phát hết video</string>
     <string name="settings_auto_rotate_title">Tự động xoay theo video</string>
     <string name="settings_auto_rotate_desc">Video dọc quay dọc, video ngang quay ngang (độc lập với hệ thống)</string>
+    <string name="settings_notification_title">Điều khiển trên thanh thông báo</string>
+    <string name="settings_notification_desc">Hiện nút Phát/Dừng và nút Đóng (X) khi đang phát hoặc chạy nền</string>
     <string name="msg_clipboard_empty">Bảng nhớ tạm không có link hợp lệ</string>
     <string name="error_invalid_link">Link không hợp lệ</string>
     <string name="error_extract_failed">Không trích xuất được nguồn video</string>
     <string name="error_playback_failed">Không thể phát video này</string>
     <string name="msg_extracting">Đang lấy link video…</string>
-    <string name="msg_wait_for_extract">Vui lòng đợi trích xuất video xong</string>
-    <string name="msg_download_started">Đang tải về Movies/ReelsOnly…</string>
-    <string name="msg_deleted">Đã xóa khỏi danh sách</string>
+    <string name="msg_download_started">Đang tải video xuống máy…</string>
     <string name="msg_deleted_count">Đã xóa %1$d mục</string>
     <string name="msg_auto_deleted">Xem xong, đã tự động xóa link</string>
     <string name="msg_screen_locked">Đã khóa màn hình. Chạm biểu tượng khóa để mở.</string>
@@ -43,12 +47,17 @@
     <string name="dialog_delete_file_checkbox">Xóa luôn file video đã tải trong máy</string>
     <string name="dialog_delete_confirm">Xóa</string>
     <string name="dialog_speed_title">Tốc độ phát</string>
+    <string name="notif_channel_name">Phát Video Facebook</string>
+    <string name="notif_playing">Đang phát âm thanh/video</string>
+    <string name="notif_paused">Đã tạm dừng</string>
+    <string name="notif_action_play">Phát</string>
+    <string name="notif_action_pause">Dừng</string>
+    <string name="notif_action_close">Đóng</string>
     <string name="cd_back">Quay lại</string>
     <string name="cd_download">Tải xuống</string>
     <string name="cd_delete">Xóa</string>
     <string name="cd_pip">Hình trong hình (PiP)</string>
     <string name="cd_lock">Khóa màn hình</string>
     <string name="cd_unlock">Mở khóa màn hình</string>
-    <string name="cd_speed">Tốc độ phát</string>
     <string name="cd_thumbnail">Ảnh thu nhỏ video</string>
 </resources>

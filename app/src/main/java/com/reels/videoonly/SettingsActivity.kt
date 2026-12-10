@@ -31,6 +31,21 @@ class SettingsActivity : AppCompatActivity() {
             AppPreferences.setSeekStepSeconds(this, seconds)
         }
 
+        when (AppPreferences.getDownloadLocation(this)) {
+            AppPreferences.DOWNLOAD_LOC_SUBFOLDER -> binding.radioDownloadSubfolder.isChecked = true
+            AppPreferences.DOWNLOAD_LOC_MOVIES -> binding.radioDownloadMovies.isChecked = true
+            else -> binding.radioDownloadRoot.isChecked = true
+        }
+
+        binding.downloadLocationGroup.setOnCheckedChangeListener { _, checkedId ->
+            val loc = when (checkedId) {
+                R.id.radioDownloadSubfolder -> AppPreferences.DOWNLOAD_LOC_SUBFOLDER
+                R.id.radioDownloadMovies -> AppPreferences.DOWNLOAD_LOC_MOVIES
+                else -> AppPreferences.DOWNLOAD_LOC_ROOT
+            }
+            AppPreferences.setDownloadLocation(this, loc)
+        }
+
         binding.switchAutoDelete.isChecked = AppPreferences.isAutoDeleteEnabled(this)
         binding.switchAutoDelete.setOnCheckedChangeListener { _, isChecked ->
             AppPreferences.setAutoDeleteEnabled(this, isChecked)
@@ -39,6 +54,11 @@ class SettingsActivity : AppCompatActivity() {
         binding.switchAutoRotate.isChecked = AppPreferences.isAutoRotateByVideoEnabled(this)
         binding.switchAutoRotate.setOnCheckedChangeListener { _, isChecked ->
             AppPreferences.setAutoRotateByVideoEnabled(this, isChecked)
+        }
+
+        binding.switchNotificationControls.isChecked = AppPreferences.isNotificationControlsEnabled(this)
+        binding.switchNotificationControls.setOnCheckedChangeListener { _, isChecked ->
+            AppPreferences.setNotificationControlsEnabled(this, isChecked)
         }
     }
 }

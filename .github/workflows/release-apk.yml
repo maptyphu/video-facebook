@@ -31,24 +31,35 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Decode Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release-keystore.jks"
+          echo "KEYSTORE_FILE=${{ runner.temp }}/release-keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Prepare APK for release
-        run: cp app/build/outputs/apk/debug/app-debug.apk video-facebook-downloader.apk
+        run: cp app/build/outputs/apk/release/app-release.apk video-facebook.apk
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: video-facebook-downloader-apk
-          path: video-facebook-downloader.apk
+          name: video-facebook-apk
+          path: video-facebook.apk
 
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v2.1.{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Video Facebook Downloader v2.1.{0}', github.run_number) }}
-          body: "Automated Android Debug APK build from commit ${{ github.sha }}."
-          files: video-facebook-downloader.apk
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v2.2.{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Video Facebook v2.2.{0}', github.run_number) }}
+          body: "Automated signed Release APK build from commit ${{ github.sha }}."
+          files: video-facebook.apk
           prerelease: false
           make_latest: true

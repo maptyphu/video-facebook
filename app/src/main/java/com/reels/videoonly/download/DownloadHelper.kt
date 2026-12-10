@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import com.reels.videoonly.data.AppDatabase
+import com.reels.videoonly.data.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -14,17 +15,27 @@ object DownloadHelper {
             val appContext = context.applicationContext
             val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 
-            val safeTitle = (title ?: "reel_$videoId")
+            val safeTitle = (title ?: "video_$videoId")
                 .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 .take(40)
-                .ifBlank { "reel_$videoId" }
+                .ifBlank { "video_$videoId" }
             val fileName = "${safeTitle}_${System.currentTimeMillis()}.mp4"
 
+            val location = AppPreferences.getDownloadLocation(appContext)
+            val (dirType, subPath) = when (location) {
+                AppPreferences.DOWNLOAD_LOC_SUBFOLDER ->
+                    Environment.DIRECTORY_DOWNLOADS to "VideoFacebook/$fileName"
+                AppPreferences.DOWNLOAD_LOC_MOVIES ->
+                    Environment.DIRECTORY_MOVIES to "VideoFacebook/$fileName"
+                else ->
+                    Environment.DIRECTORY_DOWNLOADS to fileName
+            }
+
             val request = DownloadManager.Request(Uri.parse(videoUrl)).apply {
-                setTitle(title ?: "ReelsOnly Video")
-                setDescription("Đang tải video về Movies/ReelsOnly")
+                setTitle(title ?: "Video Facebook")
+                setDescription("Đang tải video...")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "ReelsOnly/$fileName")
+                setDestinationInExternalPublicDir(dirType, subPath)
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(true)
             }

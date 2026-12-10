@@ -2,11 +2,12 @@ package com.reels.videoonly
 
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
-import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,11 +22,13 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -36,8 +39,8 @@ import com.reels.videoonly.data.AppDatabase
 import com.reels.videoonly.data.AppPreferences
 import com.reels.videoonly.data.VideoEntity
 import com.reels.videoonly.databinding.ActivityPlayerBinding
-import com.reels.videoonly.download.DownloadHelper
 import com.reels.videoonly.extractor.VideoExtractor
+import com.reels.videoonly.playback.PlaybackNotificationService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,6 +74,26 @@ class PlayerActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
 
+    private val notificationActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                PlaybackNotificationService.ACTION_TOGGLE_PLAY -> {
+                    val exo = player ?: return
+                    if (exo.isPlaying) {
+                        exo.pause()
+                    } else {
+                        exo.play()
+                    }
+                }
+                PlaybackNotificationService.ACTION_CLOSE_PLAYER -> {
+                    saveProgressAsync()
+                    releasePlayer()
+                    finish()
+                }
+            }
+        }
+    }
+
     private val hideUnlockButtonRunnable = Runnable {
         binding.btnUnlock.visibility = View.GONE
     }
@@ -96,6 +119,17 @@ class PlayerActivity : AppCompatActivity() {
 
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        val filter = IntentFilter().apply {
+            addAction(PlaybackNotificationService.ACTION_TOGGLE_PLAY)
+            addAction(PlaybackNotificationService.ACTION_CLOSE_PLAYER)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            notificationActionReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -163,7 +197,6 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnPip.setOnClickListener { enterPipMode() }
         binding.btnLock.setOnClickListener { toggleChildLock(true) }
         binding.btnUnlock.setOnClickListener { toggleChildLock(false) }
-        binding.btnDownload.setOnClickListener { triggerDownload() }
     }
 
     private fun toggleChildLock(lock: Boolean) {
@@ -339,7 +372,6 @@ class PlayerActivity : AppCompatActivity() {
                 return@launch
             }
             currentItem = item
-            updateDownloadButtonAppearance(item.isDownloaded)
 
             val localUri = item.localPath?.takeIf { item.isDownloaded && isLocalUriAccessible(it) }
             val readySrc = localUri ?: item.videoUrl
@@ -350,15 +382,6 @@ class PlayerActivity : AppCompatActivity() {
                 extractAndPlay(item)
             }
         }
-    }
-
-    private fun updateDownloadButtonAppearance(isDownloaded: Boolean) {
-        val tintColor = if (isDownloaded) {
-            Color.parseColor("#42A5F5")
-        } else {
-            Color.WHITE
-        }
-        ImageViewCompat.setImageTintList(binding.btnDownload, ColorStateList.valueOf(tintColor))
     }
 
     private fun isLocalUriAccessible(uriString: String): Boolean {
@@ -408,7 +431,14 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun startPlayback(mediaUri: String, resumePositionMs: Long) {
         releasePlayer()
-        val exo = ExoPlayer.Builder(this).build()
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        val exo = ExoPlayer.Builder(this)
+            .setAudioAttributes(audioAttributes, true)
+            .build()
         player = exo
         binding.playerView.player = exo
         exo.setMediaItem(MediaItem.fromUri(mediaUri))
@@ -424,6 +454,16 @@ class PlayerActivity : AppCompatActivity() {
                 currentVideoWidth = videoSize.width
                 currentVideoHeight = videoSize.height
                 applyOrientationForVideo(videoSize.width, videoSize.height)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isRemoved) {
+                    PlaybackNotificationService.update(
+                        applicationContext,
+                        isPlaying = isPlaying,
+                        title = currentItem?.title
+                    )
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -454,6 +494,11 @@ class PlayerActivity : AppCompatActivity() {
 
         exo.prepare()
         exo.playWhenReady = true
+        PlaybackNotificationService.update(
+            applicationContext,
+            isPlaying = true,
+            title = currentItem?.title
+        )
         handler.removeCallbacks(progressSaverRunnable)
         handler.postDelayed(progressSaverRunnable, PROGRESS_SAVE_INTERVAL_MS)
     }
@@ -472,6 +517,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun onPlaybackEnded() {
         handler.removeCallbacks(progressSaverRunnable)
+        PlaybackNotificationService.stop(applicationContext)
         if (AppPreferences.isAutoDeleteEnabled(this)) {
             isRemoved = true
             CoroutineScope(Dispatchers.IO).launch {
@@ -500,48 +546,11 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun triggerDownload() {
-        val item = currentItem
-        val url = item?.videoUrl
-        if (url.isNullOrBlank()) {
-            Toast.makeText(this, getString(R.string.msg_wait_for_extract), Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (item.isDownloaded) {
-            AlertDialog.Builder(this)
-                .setTitle(getString(R.string.dialog_duplicate_download_title))
-                .setMessage(getString(R.string.dialog_duplicate_download_message))
-                .setPositiveButton(getString(R.string.dialog_download_again)) { _, _ ->
-                    enqueueDownloadNow(item, url)
-                }
-                .setNegativeButton(getString(R.string.btn_cancel), null)
-                .show()
-            return
-        }
-        enqueueDownloadNow(item, url)
-    }
-
-    private fun enqueueDownloadNow(item: VideoEntity, url: String) {
-        lifecycleScope.launch {
-            DownloadHelper.enqueueDownload(
-                context = applicationContext,
-                videoId = item.id,
-                videoUrl = url,
-                title = item.title
-            )
-            updateDownloadButtonAppearance(true)
-            Toast.makeText(
-                this@PlayerActivity,
-                getString(R.string.msg_download_started),
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
     private fun releasePlayer() {
         handler.removeCallbacks(progressSaverRunnable)
         handler.removeCallbacks(hideSeekOverlayRunnable)
         handler.removeCallbacks(hideUnlockButtonRunnable)
+        PlaybackNotificationService.stop(applicationContext)
         player?.release()
         player = null
     }
@@ -549,18 +558,14 @@ class PlayerActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         saveProgressAsync()
-        if (!isInPictureInPictureMode) {
-            player?.pause()
-        }
+        // Do NOT pause player here so background audio continues playing when screen turns off or user leaves app
     }
 
     override fun onStop() {
         super.onStop()
         saveProgressAsync()
         handler.removeCallbacks(progressSaverRunnable)
-        if (isInPictureInPictureMode) {
-            player?.pause()
-        }
+        // Keep playing audio in background
     }
 
     override fun onStart() {
@@ -572,6 +577,10 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(notificationActionReceiver)
+        } catch (_: Throwable) {
+        }
         releasePlayer()
         super.onDestroy()
     }

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "ReelsOnly"
+rootProject.name = "VideoFacebook"
 include(":app")
