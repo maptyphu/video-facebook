@@ -54,8 +54,8 @@
 
             <ImageButton
                 android:id="@+id/btnPip"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_pip"
                 android:padding="7dp"
@@ -64,9 +64,9 @@
 
             <ImageButton
                 android:id="@+id/btnQuality"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:layout_marginStart="12dp"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="8dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_quality"
                 android:padding="7dp"
@@ -77,13 +77,13 @@
                 android:id="@+id/btnSpeed"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="50dp"
-                android:layout_marginStart="12dp"
-                android:minWidth="56dp"
-                android:paddingHorizontal="8dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="8dp"
+                android:minWidth="50dp"
+                android:paddingHorizontal="6dp"
                 android:text="1.0x"
                 android:textColor="#FFFFFF"
-                android:textSize="16sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </FrameLayout>
