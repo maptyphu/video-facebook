@@ -11,6 +11,7 @@ object AppPreferences {
     private const val KEY_AUTO_ROTATE_BY_VIDEO = "auto_rotate_by_video"
     private const val KEY_DOWNLOAD_LOCATION = "download_location"
     private const val KEY_NOTIFICATION_CONTROLS = "notification_controls_enabled"
+    private const val KEY_PLAYBACK_SPEED = "playback_speed"
 
     const val DOWNLOAD_LOC_ROOT = "DOWNLOAD_ROOT"
     const val DOWNLOAD_LOC_SUBFOLDER = "DOWNLOAD_SUBFOLDER"
@@ -62,5 +63,15 @@ object AppPreferences {
 
     fun setNotificationControlsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit { putBoolean(KEY_NOTIFICATION_CONTROLS, enabled) }
+    }
+
+    fun getPlaybackSpeed(context: Context): Float {
+        val speed = prefs(context).getFloat(KEY_PLAYBACK_SPEED, 1.5f)
+        return speed.coerceIn(0.25f, 3.0f)
+    }
+
+    fun setPlaybackSpeed(context: Context, speed: Float) {
+        val clamped = ((speed * 20f).let { kotlin.math.round(it) } / 20f).coerceIn(0.25f, 3.0f)
+        prefs(context).edit { putFloat(KEY_PLAYBACK_SPEED, clamped) }
     }
 }

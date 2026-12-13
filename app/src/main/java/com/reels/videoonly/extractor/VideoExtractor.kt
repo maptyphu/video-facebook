@@ -2,8 +2,10 @@ package com.reels.videoonly.extractor
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -13,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -29,6 +32,10 @@ object VideoExtractor {
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
 
+    private const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+
     private val urlRegex = Regex("https?://[^\\s\"'<>]+")
     private val directVideoRegex = Regex("\\.(mp4|m3u8|webm|mpd)(\\?|$)", RegexOption.IGNORE_CASE)
 
@@ -37,9 +44,14 @@ object VideoExtractor {
         Regex("\"playable_url_quality_hd\":\"([^\"]+)\""),
         Regex("\"browser_native_sd_url\":\"([^\"]+)\""),
         Regex("\"playable_url\":\"([^\"]+)\""),
+        Regex("\"hd_src_no_ratelimit\":\"([^\"]+)\""),
+        Regex("\"sd_src_no_ratelimit\":\"([^\"]+)\""),
+        Regex("\"hd_src\":\"([^\"]+)\""),
+        Regex("\"sd_src\":\"([^\"]+)\""),
+        Regex("\"base_url\":\"(https:[^\"]*fbcdn[^\"]*\\.mp4[^\"]*)\""),
         Regex("<meta[^>]+property=\"og:video(?::secure_url|:url)?\"[^>]+content=\"([^\"]+)\""),
-        Regex("hd_src:\"([^\"]+)\""),
-        Regex("sd_src:\"([^\"]+)\"")
+        Regex("\"playAddr\":\"([^\"]+)\""),
+        Regex("\"downloadAddr\":\"([^\"]+)\"")
     )
     private val htmlTitlePattern =
         Regex("<meta[^>]+property=\"og:title\"[^>]+content=\"([^\"]*)\"")
@@ -59,15 +71,140 @@ object VideoExtractor {
             return ExtractionResult(videoUrl = cleanUrl, title = null)
         }
 
-        // 1. Primary: Hidden WebView background extraction (JS enabled, mobile UA)
-        val webViewResult = withTimeoutOrNull(18_000L) {
+        val lower = cleanUrl.lowercase()
+
+        // 1. YouTube fast InnerTube extraction
+        if (isYouTubeUrl(lower)) {
+            val ytResult = withContext(Dispatchers.IO) { extractYouTube(cleanUrl) }
+            if (ytResult != null) return ytResult
+        }
+
+        // 2. Fast HTTP HTML / JSON extraction (follows redirects for fb.watch, share/r, vm.tiktok.com)
+        val httpResult = withContext(Dispatchers.IO) { extractViaHttp(cleanUrl) }
+        if (httpResult != null) return httpResult
+
+        // 3. Hidden WebView background extraction (JS enabled, cookies enabled, network + DOM)
+        return withTimeoutOrNull(20_000L) {
             extractWithHiddenWebView(context.applicationContext, cleanUrl)
         }
-        if (webViewResult != null) return webViewResult
+    }
 
-        // 2. Fallback: Direct HTTP HTML parsing
-        return withContext(Dispatchers.IO) {
-            extractViaHttp(cleanUrl)
+    private fun isYouTubeUrl(lowerUrl: String): Boolean =
+        lowerUrl.contains("youtube.com/") || lowerUrl.contains("youtu.be/")
+
+    private fun extractYouTubeVideoId(url: String): String? {
+        val uri = try { Uri.parse(url) } catch (_: Throwable) { return null }
+        val host = uri.host?.lowercase() ?: return null
+        if (host.contains("youtu.be")) {
+            return uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() }
+        }
+        uri.getQueryParameter("v")?.takeIf { it.isNotBlank() }?.let { return it }
+        val segments = uri.pathSegments
+        for (marker in listOf("shorts", "embed", "live", "v")) {
+            val idx = segments.indexOf(marker)
+            if (idx >= 0 && idx + 1 < segments.size) {
+                return segments[idx + 1].takeIf { it.isNotBlank() }
+            }
+        }
+        return null
+    }
+
+    private fun extractYouTube(url: String): ExtractionResult? {
+        val videoId = extractYouTubeVideoId(url) ?: return null
+        val iosPayload = JSONObject().apply {
+            put("videoId", videoId)
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject().apply {
+                        put("clientName", "IOS")
+                        put("clientVersion", "19.29.1")
+                        put("deviceModel", "iPhone16,2")
+                        put("hl", "vi")
+                        put("gl", "VN")
+                    }
+                )
+            )
+        }
+        val iosResult = callInnerTube(
+            iosPayload,
+            "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+        )
+        if (iosResult != null) return iosResult
+
+        val androidPayload = JSONObject().apply {
+            put("videoId", videoId)
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject().apply {
+                        put("clientName", "ANDROID")
+                        put("clientVersion", "19.29.37")
+                        put("androidSdkVersion", 34)
+                        put("hl", "vi")
+                        put("gl", "VN")
+                    }
+                )
+            )
+        }
+        return callInnerTube(
+            androidPayload,
+            "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
+        )
+    }
+
+    private fun callInnerTube(payload: JSONObject, userAgent: String): ExtractionResult? {
+        return try {
+            val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", userAgent)
+                connectTimeout = 12_000
+                readTimeout = 12_000
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) {
+                conn.disconnect()
+                return null
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+
+            val json = JSONObject(body)
+            val streamingData = json.optJSONObject("streamingData") ?: return null
+
+            var playableUrl = streamingData.optString("hlsManifestUrl", "").takeIf { it.startsWith("http") }
+            if (playableUrl == null) {
+                val formats = streamingData.optJSONArray("formats") ?: JSONArray()
+                var bestHeight = -1
+                for (i in 0 until formats.length()) {
+                    val fmt = formats.optJSONObject(i) ?: continue
+                    val u = fmt.optString("url", "")
+                    val h = fmt.optInt("height", 0)
+                    if (u.startsWith("http") && h >= bestHeight) {
+                        bestHeight = h
+                        playableUrl = u
+                    }
+                }
+            }
+            if (playableUrl == null) return null
+
+            val details = json.optJSONObject("videoDetails")
+            val title = details?.optString("title", "")?.takeIf { it.isNotBlank() }?.take(120)
+            val thumbs = details?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            val thumbUrl = if (thumbs != null && thumbs.length() > 0) {
+                thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "")
+                    ?.takeIf { it.startsWith("http") }
+            } else {
+                "https://i.ytimg.com/vi/${details?.optString("videoId")}/hqdefault.jpg"
+            }
+            ExtractionResult(videoUrl = playableUrl, title = title, thumbnailUrl = thumbUrl)
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -105,12 +242,17 @@ object VideoExtractor {
                 val wv = WebView(appContext)
                 webView = wv
 
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(wv, true)
+                }
+
                 wv.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     userAgentString = MOBILE_USER_AGENT
                     mediaPlaybackRequiresUserGesture = false
-                    loadsImagesAutomatically = false
+                    loadsImagesAutomatically = true
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     cacheMode = WebSettings.LOAD_DEFAULT
                 }
@@ -150,7 +292,12 @@ object VideoExtractor {
                                 /"browser_native_hd_url":"([^"]+)"/,
                                 /"playable_url_quality_hd":"([^"]+)"/,
                                 /"browser_native_sd_url":"([^"]+)"/,
-                                /"playable_url":"([^"]+)"/
+                                /"playable_url":"([^"]+)"/,
+                                /"hd_src_no_ratelimit":"([^"]+)"/,
+                                /"sd_src_no_ratelimit":"([^"]+)"/,
+                                /"base_url":"(https:[^"]*fbcdn[^"]*\.mp4[^"]*)"/,
+                                /"playAddr":"([^"]+)"/,
+                                /"downloadAddr":"([^"]+)"/
                             ];
                             for (var k = 0; k < patterns.length; k++) {
                                 var m = html.match(patterns[k]);
@@ -181,7 +328,7 @@ object VideoExtractor {
                             val parsed = parseJsResult(rawJson)
                             if (parsed != null) {
                                 cleanupAndResume(parsed)
-                            } else if (attempts < 20) {
+                            } else if (attempts < 24) {
                                 mainHandler.postDelayed(this, 600L)
                             } else {
                                 cleanupAndResume(null)
@@ -197,9 +344,12 @@ object VideoExtractor {
                         request: WebResourceRequest?
                     ): android.webkit.WebResourceResponse? {
                         val reqUrl = request?.url?.toString() ?: return null
-                        if (!finished && isLikelyPlayableVideoRequest(reqUrl)) {
-                            mainHandler.post {
-                                cleanupAndResume(ExtractionResult(videoUrl = reqUrl, title = null))
+                        if (!finished) {
+                            val cleanVideoUrl = extractPlayableNetworkUrl(reqUrl)
+                            if (cleanVideoUrl != null) {
+                                mainHandler.post {
+                                    cleanupAndResume(ExtractionResult(videoUrl = cleanVideoUrl, title = null))
+                                }
                             }
                         }
                         return super.shouldInterceptRequest(view, request)
@@ -209,7 +359,7 @@ object VideoExtractor {
                         super.onPageFinished(view, url)
                         if (!finished) {
                             mainHandler.removeCallbacks(runnable)
-                            mainHandler.postDelayed(runnable, 350L)
+                            mainHandler.postDelayed(runnable, 400L)
                         }
                     }
                 }
@@ -225,7 +375,6 @@ object VideoExtractor {
     private fun parseJsResult(rawJson: String?): ExtractionResult? {
         if (rawJson.isNullOrBlank() || rawJson == "null") return null
         return try {
-            // evaluateJavascript returns a JSON-encoded string
             val jsonString = if (rawJson.startsWith("\"") && rawJson.endsWith("\"")) {
                 JSONObject("{\"v\":$rawJson}").getString("v")
             } else {
@@ -251,38 +400,88 @@ object VideoExtractor {
         }
     }
 
-    private fun isLikelyPlayableVideoRequest(url: String): Boolean {
+    private fun extractPlayableNetworkUrl(url: String): String? {
         val lower = url.lowercase()
-        if (!lower.startsWith("http")) return false
-        val isMp4 = lower.contains(".mp4") || lower.contains("mime_type=video")
-        if (!isMp4) return false
-        // Skip segmented DASH byte-range chunks if possible
-        if (lower.contains("bytestart=") || lower.contains("byteend=")) return false
-        return lower.contains("fbcdn.net") || lower.contains("fbsbx.com") || directVideoRegex.containsMatchIn(lower)
+        if (!lower.startsWith("http")) return null
+        if (lower.contains("mime_type=audio") || lower.contains("audio_only")) return null
+        val isVideo = lower.contains(".mp4") || lower.contains("mime_type=video") ||
+            lower.contains("video/mp4") || lower.contains(".m3u8")
+        if (!isVideo) return null
+
+        val isKnownVideoCdn = lower.contains("fbcdn.net") ||
+            lower.contains("fbsbx.com") ||
+            lower.contains("tiktokcdn") ||
+            lower.contains("tiktokv.com") ||
+            directVideoRegex.containsMatchIn(lower)
+        if (!isKnownVideoCdn) return null
+
+        // Strip Facebook DASH bytestart/byteend query parameters to get full MP4 URL
+        return if (lower.contains("bytestart=") || lower.contains("byteend=")) {
+            stripByteRangeParams(url)
+        } else {
+            url
+        }
+    }
+
+    private fun stripByteRangeParams(rawUrl: String): String {
+        return try {
+            val uri = Uri.parse(rawUrl)
+            val builder = uri.buildUpon().clearQuery()
+            for (name in uri.queryParameterNames) {
+                if (name != "bytestart" && name != "byteend") {
+                    uri.getQueryParameter(name)?.let { value ->
+                        builder.appendQueryParameter(name, value)
+                    }
+                }
+            }
+            builder.build().toString()
+        } catch (_: Throwable) {
+            rawUrl
+        }
     }
 
     private fun extractViaHttp(pageUrl: String): ExtractionResult? {
-        val html = fetchHtml(pageUrl) ?: return null
-        val rawVideo = htmlVideoPatterns.firstNotNullOfOrNull {
-            it.find(html)?.groupValues?.get(1)
-        }?.let { unescapeUrl(it) } ?: return null
+        val candidates = mutableListOf(pageUrl)
+        if (pageUrl.contains("facebook.com", ignoreCase = true)) {
+            val desktop = pageUrl
+                .replace("://m.facebook.com", "://www.facebook.com", ignoreCase = true)
+                .replace("://mbasic.facebook.com", "://www.facebook.com", ignoreCase = true)
+            if (desktop != pageUrl) candidates.add(desktop)
+        }
 
-        val title = htmlTitlePattern.find(html)?.groupValues?.get(1)
-            ?.let { unescapeUrl(it).take(120) }
-            ?.takeIf { it.isNotBlank() }
-        val thumb = htmlThumbPattern.find(html)?.groupValues?.get(1)
-            ?.let { unescapeUrl(it) }
-            ?.takeIf { it.startsWith("http") }
+        for (target in candidates) {
+            val ua = if (target.contains("://www.facebook.com", ignoreCase = true)) {
+                DESKTOP_USER_AGENT
+            } else {
+                MOBILE_USER_AGENT
+            }
+            val html = fetchHtml(target, ua) ?: continue
+            val rawVideo = htmlVideoPatterns.firstNotNullOfOrNull {
+                it.find(html)?.groupValues?.get(1)
+            }?.let { unescapeUrl(it) } ?: continue
 
-        return ExtractionResult(videoUrl = rawVideo, title = title, thumbnailUrl = thumb)
+            if (!rawVideo.startsWith("http")) continue
+
+            val title = htmlTitlePattern.find(html)?.groupValues?.get(1)
+                ?.let { unescapeUrl(it).take(120) }
+                ?.takeIf { it.isNotBlank() }
+            val thumb = htmlThumbPattern.find(html)?.groupValues?.get(1)
+                ?.let { unescapeUrl(it) }
+                ?.takeIf { it.startsWith("http") }
+
+            return ExtractionResult(videoUrl = rawVideo, title = title, thumbnailUrl = thumb)
+        }
+        return null
     }
 
-    private fun fetchHtml(url: String): String? {
+    private fun fetchHtml(url: String, userAgent: String): String? {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            setRequestProperty("User-Agent", MOBILE_USER_AGENT)
-            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-            connectTimeout = 15_000
-            readTimeout = 15_000
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            setRequestProperty("Accept-Language", "en-US,en;q=0.9,vi;q=0.8")
+            setRequestProperty("Sec-Fetch-Mode", "navigate")
+            connectTimeout = 12_000
+            readTimeout = 12_000
             instanceFollowRedirects = true
         }
         return try {

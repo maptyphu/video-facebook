@@ -34,8 +34,15 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import com.google.android.material.button.MaterialButton
+import java.util.Locale
+import kotlin.math.roundToInt
 import com.reels.videoonly.data.AppDatabase
 import com.reels.videoonly.data.AppPreferences
 import com.reels.videoonly.data.VideoEntity
@@ -53,7 +60,6 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_VIDEO_ID = "extra_video_id"
         private const val PROGRESS_SAVE_INTERVAL_MS = 2_000L
         private const val DOUBLE_TAP_WINDOW_MS = 1_200L
-        private val SPEED_OPTIONS = floatArrayOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     }
 
     private lateinit var binding: ActivityPlayerBinding
@@ -65,7 +71,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private var isLocked = false
     private var isLongPressing = false
-    private var selectedSpeed = 1.0f
+    private var selectedSpeed = 1.5f
     private var currentVideoWidth = 0
     private var currentVideoHeight = 0
 
@@ -170,8 +176,8 @@ class PlayerActivity : AppCompatActivity() {
         videoId = newId
         isRemoved = false
         retriedExtraction = false
-        selectedSpeed = 1.0f
-        binding.btnSpeed.text = "1.0x"
+        selectedSpeed = AppPreferences.getPlaybackSpeed(this)
+        binding.btnSpeed.text = formatSpeedLabel(selectedSpeed)
         loadAndPrepareVideo()
     }
 
@@ -222,17 +228,66 @@ class PlayerActivity : AppCompatActivity() {
         handler.postDelayed(hideUnlockButtonRunnable, 2_500L)
     }
 
+    private fun formatSpeedLabel(speed: Float): String {
+        val rounded = (speed * 100f).roundToInt() / 100f
+        return if ((rounded * 10f).roundToInt() * 10 == (rounded * 100f).roundToInt()) {
+            String.format(Locale.US, "%.1fx", rounded)
+        } else {
+            String.format(Locale.US, "%.2fx", rounded)
+        }
+    }
+
+    private fun applySpeed(speed: Float) {
+        val clamped = ((speed * 20f).roundToInt() / 20f).coerceIn(0.25f, 3.0f)
+        selectedSpeed = clamped
+        AppPreferences.setPlaybackSpeed(this, clamped)
+        binding.btnSpeed.text = formatSpeedLabel(clamped)
+        player?.setPlaybackSpeed(clamped)
+    }
+
     private fun showSpeedDialog() {
-        val labels = SPEED_OPTIONS.map { "${it}x" }.toTypedArray()
-        val checkedIdx = SPEED_OPTIONS.indexOfFirst { it == selectedSpeed }.coerceAtLeast(2)
+        val dialogView = layoutInflater.inflate(R.layout.dialog_speed, null)
+        val tvCurrent = dialogView.findViewById<android.widget.TextView>(R.id.tvCurrentSpeed)
+        val btnMinus = dialogView.findViewById<MaterialButton>(R.id.btnSpeedMinus)
+        val btnPlus = dialogView.findViewById<MaterialButton>(R.id.btnSpeedPlus)
+        val presets = listOf(
+            dialogView.findViewById<MaterialButton>(R.id.btnSpeed100) to 1.0f,
+            dialogView.findViewById<MaterialButton>(R.id.btnSpeed125) to 1.25f,
+            dialogView.findViewById<MaterialButton>(R.id.btnSpeed150) to 1.5f,
+            dialogView.findViewById<MaterialButton>(R.id.btnSpeed175) to 1.75f,
+            dialogView.findViewById<MaterialButton>(R.id.btnSpeed200) to 2.0f
+        )
+
+        fun refreshUi() {
+            tvCurrent.text = String.format(Locale.US, "%.2fx", selectedSpeed)
+            presets.forEach { (btn, value) ->
+                val isSelected = kotlin.math.abs(selectedSpeed - value) < 0.01f
+                btn.alpha = if (isSelected) 1.0f else 0.7f
+                btn.strokeWidth = if (isSelected) 3 else 0
+            }
+        }
+
+        refreshUi()
+
+        btnMinus.setOnClickListener {
+            applySpeed(selectedSpeed - 0.05f)
+            refreshUi()
+        }
+        btnPlus.setOnClickListener {
+            applySpeed(selectedSpeed + 0.05f)
+            refreshUi()
+        }
+        presets.forEach { (btn, value) ->
+            btn.setOnClickListener {
+                applySpeed(value)
+                refreshUi()
+            }
+        }
+
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.dialog_speed_title))
-            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
-                selectedSpeed = SPEED_OPTIONS[which]
-                binding.btnSpeed.text = "${selectedSpeed}x"
-                player?.setPlaybackSpeed(selectedSpeed)
-                dialog.dismiss()
-            }
+            .setView(dialogView)
+            .setPositiveButton(android.R.string.ok, null)
             .show()
     }
 
@@ -486,6 +541,7 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     private fun startPlayback(mediaUri: String, resumePositionMs: Long) {
         releasePlayer()
         val audioAttributes = AudioAttributes.Builder()
@@ -493,7 +549,21 @@ class PlayerActivity : AppCompatActivity() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(VideoExtractor.MOBILE_USER_AGENT)
+            .setAllowCrossProtocolRedirects(true)
+            .apply {
+                val srcLower = currentItem?.sourceUrl?.lowercase().orEmpty()
+                if (srcLower.contains("tiktok")) {
+                    setDefaultRequestProperties(mapOf("Referer" to "https://www.tiktok.com/"))
+                } else if (srcLower.contains("facebook") || srcLower.contains("fb.")) {
+                    setDefaultRequestProperties(mapOf("Referer" to "https://www.facebook.com/"))
+                }
+            }
+        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+
         val exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .build()
         player = exo
