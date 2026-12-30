@@ -49,6 +49,7 @@ import com.reels.videoonly.data.VideoEntity
 import com.reels.videoonly.databinding.ActivityPlayerBinding
 import com.reels.videoonly.extractor.VideoExtractor
 import com.reels.videoonly.playback.PlaybackNotificationService
+import com.reels.videoonly.playback.SharedPlayerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,6 +65,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityPlayerBinding
     private var player: ExoPlayer? = null
+    private var activePlayerListener: Player.Listener? = null
     private var videoId: Long = -1L
     private var currentItem: VideoEntity? = null
     private var isRemoved = false
@@ -94,7 +96,8 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 PlaybackNotificationService.ACTION_CLOSE_PLAYER -> {
                     saveProgressAsync()
-                    releasePlayer()
+                    SharedPlayerManager.closeMiniPlayer(applicationContext)
+                    player = null
                     finish()
                 }
             }
@@ -148,8 +151,7 @@ class PlayerActivity : AppCompatActivity() {
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                    minimizeToMiniPlayer()
                 }
             }
         })
@@ -162,8 +164,12 @@ class PlayerActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        saveProgressAsync()
-        releasePlayer()
+        val incomingId = intent.getLongExtra(EXTRA_VIDEO_ID, -1L)
+        if (incomingId != SharedPlayerManager.currentVideo?.id) {
+            SharedPlayerManager.isMiniPlayerActive = false
+            saveProgressAsync()
+            releasePlayer()
+        }
         handleIntentVideo(intent)
     }
 
@@ -199,7 +205,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         )
-        binding.btnBack.setOnClickListener { finish() }
+        binding.btnBack.setOnClickListener { minimizeToMiniPlayer() }
         binding.btnPip.setOnClickListener { enterPipMode() }
         binding.btnQuality.setOnClickListener { showQualityDialog() }
         binding.btnSpeed.setOnClickListener { showSpeedDialog() }
@@ -485,6 +491,14 @@ class PlayerActivity : AppCompatActivity() {
             }
             currentItem = item
 
+            val existingExo = SharedPlayerManager.player
+            val existingVideo = SharedPlayerManager.currentVideo
+            if (existingExo != null && existingVideo?.id == item.id) {
+                SharedPlayerManager.attachFullscreen(existingExo, item)
+                attachPlayerInstance(existingExo, item)
+                return@launch
+            }
+
             val localUri = item.localPath?.takeIf { item.isDownloaded && isLocalUriAccessible(it) }
             val readySrc = localUri ?: item.videoUrl
 
@@ -566,16 +580,30 @@ class PlayerActivity : AppCompatActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .build()
-        player = exo
-        binding.playerView.player = exo
+        currentItem?.let { SharedPlayerManager.attachFullscreen(exo, it) }
         exo.setMediaItem(MediaItem.fromUri(mediaUri))
-        exo.setPlaybackSpeed(selectedSpeed)
-
         if (resumePositionMs > 0L) {
             exo.seekTo(resumePositionMs)
         }
+        attachPlayerInstance(exo, currentItem)
+        exo.prepare()
+        exo.playWhenReady = true
+    }
 
-        exo.addListener(object : Player.Listener {
+    private fun attachPlayerInstance(exo: ExoPlayer, item: VideoEntity?) {
+        player = exo
+        binding.playerView.player = exo
+        exo.setPlaybackSpeed(selectedSpeed)
+
+        val vs = exo.videoSize
+        if (vs.width > 0 && vs.height > 0) {
+            currentVideoWidth = vs.width
+            currentVideoHeight = vs.height
+            applyOrientationForVideo(vs.width, vs.height)
+        }
+
+        activePlayerListener?.let { exo.removeListener(it) }
+        val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width <= 0 || videoSize.height <= 0) return
                 currentVideoWidth = videoSize.width
@@ -600,15 +628,15 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val item = currentItem ?: return
-                val isPlayingOffline = item.isDownloaded &&
-                    !item.localPath.isNullOrBlank() &&
-                    isLocalUriAccessible(item.localPath)
+                val cur = currentItem ?: return
+                val isPlayingOffline = cur.isDownloaded &&
+                    !cur.localPath.isNullOrBlank() &&
+                    isLocalUriAccessible(cur.localPath)
 
                 if (!retriedExtraction && !isPlayingOffline) {
                     retriedExtraction = true
                     releasePlayer()
-                    extractAndPlay(item.copy(videoUrl = null))
+                    extractAndPlay(cur.copy(videoUrl = null))
                 } else {
                     Toast.makeText(
                         this@PlayerActivity,
@@ -617,17 +645,39 @@ class PlayerActivity : AppCompatActivity() {
                     ).show()
                 }
             }
-        })
+        }
+        activePlayerListener = listener
+        exo.addListener(listener)
 
-        exo.prepare()
-        exo.playWhenReady = true
         PlaybackNotificationService.update(
             applicationContext,
-            isPlaying = true,
-            title = currentItem?.title
+            isPlaying = exo.isPlaying || exo.playWhenReady,
+            title = item?.title ?: currentItem?.title
         )
         handler.removeCallbacks(progressSaverRunnable)
         handler.postDelayed(progressSaverRunnable, PROGRESS_SAVE_INTERVAL_MS)
+    }
+
+    private fun minimizeToMiniPlayer() {
+        val exo = player
+        val item = currentItem
+        if (exo != null && item != null && !isRemoved && !isInPictureInPictureMode) {
+            saveProgressAsync()
+            activePlayerListener?.let { exo.removeListener(it) }
+            activePlayerListener = null
+            binding.playerView.player = null
+            player = null
+            SharedPlayerManager.detachToMiniPlayer(item)
+            if (isTaskRoot) {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                )
+            }
+            finish()
+        } else {
+            finish()
+        }
     }
 
     private fun applyOrientationForVideo(width: Int, height: Int) {
@@ -677,8 +727,17 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(progressSaverRunnable)
         handler.removeCallbacks(hideSeekOverlayRunnable)
         handler.removeCallbacks(hideUnlockButtonRunnable)
-        PlaybackNotificationService.stop(applicationContext)
-        player?.release()
+        activePlayerListener?.let { player?.removeListener(it) }
+        activePlayerListener = null
+        binding.playerView.player = null
+        if (!SharedPlayerManager.isMiniPlayerActive) {
+            PlaybackNotificationService.stop(applicationContext)
+            player?.release()
+            if (SharedPlayerManager.player === player) {
+                SharedPlayerManager.player = null
+                SharedPlayerManager.currentVideo = null
+            }
+        }
         player = null
     }
 

@@ -17,33 +17,51 @@ import java.util.concurrent.TimeUnit
 
 class VideoAdapter(
     private val onPlayClick: (VideoEntity) -> Unit,
-    private val onSelectionChanged: (Set<Long>) -> Unit
+    private val onRenameClick: (VideoEntity) -> Unit,
+    private val onSelectionChanged: (isSelectionMode: Boolean, selectedIds: Set<Long>) -> Unit
 ) : ListAdapter<VideoEntity, VideoAdapter.VideoViewHolder>(DiffCallback) {
 
     private val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
     private val selectedIds = linkedSetOf<Long>()
+    private var isSelectionMode = false
+
+    fun isInSelectionMode(): Boolean = isSelectionMode
+
+    fun enterSelectionMode(initialSelectId: Long? = null) {
+        isSelectionMode = true
+        if (initialSelectId != null) {
+            selectedIds.add(initialSelectId)
+        }
+        notifyDataSetChanged()
+        onSelectionChanged(true, selectedIds.toSet())
+    }
 
     fun toggleSelection(id: Long) {
+        if (!isSelectionMode) {
+            isSelectionMode = true
+        }
         if (selectedIds.contains(id)) {
             selectedIds.remove(id)
         } else {
             selectedIds.add(id)
         }
         notifyDataSetChanged()
-        onSelectionChanged(selectedIds.toSet())
+        onSelectionChanged(isSelectionMode, selectedIds.toSet())
     }
 
     fun clearSelection() {
+        isSelectionMode = false
         selectedIds.clear()
         notifyDataSetChanged()
-        onSelectionChanged(emptySet())
+        onSelectionChanged(false, emptySet())
     }
 
     fun selectAll() {
+        isSelectionMode = true
         selectedIds.clear()
         currentList.forEach { selectedIds.add(it.id) }
         notifyDataSetChanged()
-        onSelectionChanged(selectedIds.toSet())
+        onSelectionChanged(true, selectedIds.toSet())
     }
 
     fun getSelectedItems(): List<VideoEntity> =
@@ -105,17 +123,32 @@ class VideoAdapter(
 
             binding.tvOfflineBadge.visibility = if (item.isDownloaded) View.VISIBLE else View.GONE
 
+            binding.cbSelect.visibility = if (isSelectionMode) View.VISIBLE else View.GONE
+            binding.btnEditTitle.visibility = if (isSelectionMode) View.GONE else View.VISIBLE
             binding.cbSelect.isChecked = selectedIds.contains(item.id)
+
             binding.cbSelect.setOnClickListener {
                 toggleSelection(item.id)
             }
 
+            binding.btnEditTitle.setOnClickListener {
+                onRenameClick(item)
+            }
+
             binding.root.setOnClickListener {
-                onPlayClick(item)
+                if (isSelectionMode) {
+                    toggleSelection(item.id)
+                } else {
+                    onPlayClick(item)
+                }
             }
 
             binding.root.setOnLongClickListener {
-                toggleSelection(item.id)
+                if (!isSelectionMode) {
+                    enterSelectionMode(item.id)
+                } else {
+                    toggleSelection(item.id)
+                }
                 true
             }
         }

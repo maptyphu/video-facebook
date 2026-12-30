@@ -5,8 +5,10 @@
     <string name="btn_paste">Dán link</string>
     <string name="btn_settings">Cài đặt</string>
     <string name="btn_select">Chọn</string>
+    <string name="btn_select_videos">Chọn video</string>
     <string name="btn_select_all">Chọn tất cả</string>
     <string name="btn_cancel">Hủy</string>
+    <string name="btn_save">Lưu</string>
     <string name="btn_download_action">Tải video</string>
     <string name="btn_download_count">Tải (%1$d)</string>
     <string name="btn_delete_action">Xóa video</string>
@@ -71,4 +73,12 @@
     <string name="cd_lock">Khóa màn hình</string>
     <string name="cd_unlock">Mở khóa màn hình</string>
     <string name="cd_thumbnail">Ảnh thu nhỏ video</string>
+    <string name="cd_rename_video">Đổi tên video</string>
+    <string name="dialog_rename_title">Đặt lại tên video</string>
+    <string name="hint_video_name">Nhập tên video…</string>
+    <string name="msg_video_renamed">Đã cập nhật tên video</string>
+    <string name="cd_close_mini_player">Đóng trình phát thu nhỏ</string>
+    <string name="cd_toggle_play_mini">Phát hoặc tạm dừng</string>
+    <string name="mini_player_playing">Đang phát • Chạm để mở rộng</string>
+    <string name="mini_player_paused">Đã tạm dừng • Chạm để mở rộng</string>
 </resources>

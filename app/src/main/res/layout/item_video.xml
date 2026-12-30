@@ -79,11 +79,23 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
+            <ImageButton
+                android:id="@+id/btnEditTitle"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_rename_video"
+                android:padding="6dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_edit_pencil" />
+
             <CheckBox
                 android:id="@+id/cbSelect"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp" />
+                android:layout_marginStart="6dp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <ProgressBar

@@ -33,6 +33,9 @@ interface VideoDao {
     @Query("UPDATE videos SET videoUrl = :videoUrl, title = COALESCE(:title, title), thumbnailUrl = COALESCE(:thumbnailUrl, thumbnailUrl) WHERE id = :id")
     suspend fun updateVideoMetadata(id: Long, videoUrl: String, title: String?, thumbnailUrl: String?)
 
+    @Query("UPDATE videos SET title = :title WHERE id = :id")
+    suspend fun updateTitle(id: Long, title: String?)
+
     @Query("UPDATE videos SET positionMs = :positionMs, durationMs = :durationMs WHERE id = :id")
     suspend fun updateProgress(id: Long, positionMs: Long, durationMs: Long)
 

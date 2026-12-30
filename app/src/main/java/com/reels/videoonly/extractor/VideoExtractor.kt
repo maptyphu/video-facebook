@@ -42,21 +42,35 @@ object VideoExtractor {
     private val htmlVideoPatterns = listOf(
         Regex("\"browser_native_hd_url\":\"([^\"]+)\""),
         Regex("\"playable_url_quality_hd\":\"([^\"]+)\""),
+        Regex("\"progressive_url\":\"([^\"]+)\""),
         Regex("\"browser_native_sd_url\":\"([^\"]+)\""),
         Regex("\"playable_url\":\"([^\"]+)\""),
         Regex("\"hd_src_no_ratelimit\":\"([^\"]+)\""),
         Regex("\"sd_src_no_ratelimit\":\"([^\"]+)\""),
         Regex("\"hd_src\":\"([^\"]+)\""),
         Regex("\"sd_src\":\"([^\"]+)\""),
+        Regex("\"video_url\":\"(https:[^\"]+)\""),
         Regex("\"base_url\":\"(https:[^\"]*fbcdn[^\"]*\\.mp4[^\"]*)\""),
         Regex("<meta[^>]+property=\"og:video(?::secure_url|:url)?\"[^>]+content=\"([^\"]+)\""),
         Regex("\"playAddr\":\"([^\"]+)\""),
         Regex("\"downloadAddr\":\"([^\"]+)\"")
     )
-    private val htmlTitlePattern =
-        Regex("<meta[^>]+property=\"og:title\"[^>]+content=\"([^\"]*)\"")
+    private val htmlTitlePatterns = listOf(
+        Regex("\"message\":\\{\"text\":\"((?:[^\"\\\\]|\\\\.)+)\""),
+        Regex("\"title\":\\{\"text\":\"((?:[^\"\\\\]|\\\\.)+)\""),
+        Regex("<meta[^>]+property=\"og:description\"[^>]+content=\"([^\"]*)\""),
+        Regex("<meta[^>]+name=\"description\"[^>]+content=\"([^\"]*)\""),
+        Regex("<meta[^>]+property=\"og:title\"[^>]+content=\"([^\"]*)\""),
+        Regex("<title[^>]*>([^<]*)</title>")
+    )
     private val htmlThumbPattern =
         Regex("<meta[^>]+property=\"og:image\"[^>]+content=\"([^\"]*)\"")
+
+    private val genericTitleSet = setOf(
+        "facebook", "watch", "facebook watch", "video", "reels", "reel",
+        "log in or sign up to view", "log into facebook", "log in to facebook",
+        "đăng nhập facebook", "đăng nhập hoặc đăng ký để xem", "tiktok"
+    )
 
     fun extractFirstUrl(rawText: String?): String? {
         if (rawText.isNullOrBlank()) return null
@@ -84,10 +98,31 @@ object VideoExtractor {
         if (httpResult != null) return httpResult
 
         // 3. Hidden WebView background extraction (JS enabled, cookies enabled, network + DOM)
-        return withTimeoutOrNull(20_000L) {
-            extractWithHiddenWebView(context.applicationContext, cleanUrl)
+        val mobileResult = withTimeoutOrNull(14_000L) {
+            extractWithHiddenWebView(context.applicationContext, cleanUrl, useDesktopUa = false)
         }
+        if (mobileResult != null) return mobileResult
+
+        // 4. Fallback to Desktop WebView for Facebook links blocked by mobile "Open in App" / login wall
+        if (isFacebookUrl(lower)) {
+            val desktopUrl = toDesktopFacebookUrl(cleanUrl)
+            return withTimeoutOrNull(14_000L) {
+                extractWithHiddenWebView(context.applicationContext, desktopUrl, useDesktopUa = true)
+            }
+        }
+        return null
     }
+
+    private fun isFacebookUrl(lowerUrl: String): Boolean =
+        lowerUrl.contains("facebook.com/") || lowerUrl.contains("fb.watch/") || lowerUrl.contains("fb.com/")
+
+    private fun toDesktopFacebookUrl(url: String): String = url
+        .replace("://m.facebook.com", "://www.facebook.com", ignoreCase = true)
+        .replace("://mbasic.facebook.com", "://www.facebook.com", ignoreCase = true)
+
+    private fun toMobileFacebookUrl(url: String): String = url
+        .replace("://www.facebook.com", "://m.facebook.com", ignoreCase = true)
+        .replace("://mbasic.facebook.com", "://m.facebook.com", ignoreCase = true)
 
     private fun isYouTubeUrl(lowerUrl: String): Boolean =
         lowerUrl.contains("youtube.com/") || lowerUrl.contains("youtu.be/")
@@ -211,13 +246,16 @@ object VideoExtractor {
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun extractWithHiddenWebView(
         appContext: Context,
-        pageUrl: String
+        pageUrl: String,
+        useDesktopUa: Boolean = false
     ): ExtractionResult? = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { continuation ->
             val mainHandler = Handler(Looper.getMainLooper())
             var finished = false
             var webView: WebView? = null
             var pollRunnable: Runnable? = null
+            var pendingNetworkVideoUrl: String? = null
+            var metadataWaitAttempts = 0
 
             fun cleanupAndResume(result: ExtractionResult?) {
                 if (finished) return
@@ -241,6 +279,7 @@ object VideoExtractor {
             try {
                 val wv = WebView(appContext)
                 webView = wv
+                wv.layout(0, 0, if (useDesktopUa) 1280 else 1080, if (useDesktopUa) 720 else 1920)
 
                 CookieManager.getInstance().apply {
                     setAcceptCookie(true)
@@ -250,7 +289,7 @@ object VideoExtractor {
                 wv.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
-                    userAgentString = MOBILE_USER_AGENT
+                    userAgentString = if (useDesktopUa) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
                     mediaPlaybackRequiresUserGesture = false
                     loadsImagesAutomatically = true
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -265,6 +304,13 @@ object VideoExtractor {
                         var videos = document.querySelectorAll('video');
                         for (var i = 0; i < videos.length; i++) {
                             var v = videos[i];
+                            try {
+                                v.muted = true;
+                                if (v.paused) {
+                                    var p = v.play();
+                                    if (p && p.catch) p.catch(function(){});
+                                }
+                            } catch (e) {}
                             var src = v.currentSrc || v.src;
                             if (src && src.indexOf('http') === 0) {
                                 videoUrl = src;
@@ -281,20 +327,45 @@ object VideoExtractor {
                             if (videoUrl) break;
                         }
                         if (!videoUrl) {
+                            var playBtns = document.querySelectorAll('[aria-label*="Play"], [aria-label*="Phát"], [data-testid="play_button"]');
+                            for (var b = 0; b < playBtns.length && b < 2; b++) {
+                                try { playBtns[b].click(); } catch (e) {}
+                            }
+                        }
+                        if (!videoUrl) {
                             var meta = document.querySelector('meta[property="og:video:secure_url"], meta[property="og:video"]');
                             if (meta && meta.content && meta.content.indexOf('http') === 0) {
                                 videoUrl = meta.content;
                             }
                         }
-                        if (!videoUrl && document.documentElement) {
-                            var html = document.documentElement.innerHTML;
+                        if (!videoUrl && window.performance && performance.getEntriesByType) {
+                            var entries = performance.getEntriesByType('resource');
+                            for (var r = 0; r < entries.length; r++) {
+                                var name = entries[r].name || '';
+                                var lower = name.toLowerCase();
+                                if (lower.indexOf('http') === 0 &&
+                                    lower.indexOf('mime_type=audio') === -1 &&
+                                    lower.indexOf('audio_only') === -1 &&
+                                    (lower.indexOf('.mp4') !== -1 || lower.indexOf('mime_type=video') !== -1 || lower.indexOf('.m3u8') !== -1) &&
+                                    (lower.indexOf('fbcdn.net') !== -1 || lower.indexOf('fbsbx.com') !== -1 || lower.indexOf('tiktokcdn') !== -1)) {
+                                    videoUrl = name;
+                                    break;
+                                }
+                            }
+                        }
+                        var html = document.documentElement ? document.documentElement.innerHTML : '';
+                        if (!videoUrl && html) {
                             var patterns = [
                                 /"browser_native_hd_url":"([^"]+)"/,
                                 /"playable_url_quality_hd":"([^"]+)"/,
+                                /"progressive_url":"([^"]+)"/,
                                 /"browser_native_sd_url":"([^"]+)"/,
                                 /"playable_url":"([^"]+)"/,
                                 /"hd_src_no_ratelimit":"([^"]+)"/,
                                 /"sd_src_no_ratelimit":"([^"]+)"/,
+                                /"hd_src":"([^"]+)"/,
+                                /"sd_src":"([^"]+)"/,
+                                /"video_url":"(https:[^"]+)"/,
                                 /"base_url":"(https:[^"]*fbcdn[^"]*\.mp4[^"]*)"/,
                                 /"playAddr":"([^"]+)"/,
                                 /"downloadAddr":"([^"]+)"/
@@ -307,8 +378,42 @@ object VideoExtractor {
                                 }
                             }
                         }
-                        var titleMeta = document.querySelector('meta[property="og:title"]');
-                        var title = (titleMeta && titleMeta.content) ? titleMeta.content : (document.title || '');
+                        var title = '';
+                        var postSelectors = [
+                            '[data-ad-preview="message"]',
+                            '[data-ad-comet-preview="message"]',
+                            'div[data-testid="post_message"]',
+                            'h1',
+                            'h2'
+                        ];
+                        for (var ps = 0; ps < postSelectors.length; ps++) {
+                            var el = document.querySelector(postSelectors[ps]);
+                            if (el && el.innerText && el.innerText.trim().length > 3) {
+                                title = el.innerText.trim();
+                                break;
+                            }
+                        }
+                        if (!title) {
+                            var ogDesc = document.querySelector('meta[property="og:description"], meta[name="description"]');
+                            if (ogDesc && ogDesc.content && ogDesc.content.trim()) {
+                                title = ogDesc.content.trim();
+                            }
+                        }
+                        if (!title) {
+                            var ogTitle = document.querySelector('meta[property="og:title"]');
+                            if (ogTitle && ogTitle.content && ogTitle.content.trim()) {
+                                title = ogTitle.content.trim();
+                            }
+                        }
+                        if (!title && html) {
+                            var msgMatch = html.match(/"message":\{"text":"((?:[^"\\]|\\.)+)"/) || html.match(/"title":\{"text":"((?:[^"\\]|\\.)+)"/);
+                            if (msgMatch && msgMatch[1]) {
+                                title = msgMatch[1];
+                            }
+                        }
+                        if (!title && document.title) {
+                            title = document.title;
+                        }
                         var thumbMeta = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
                         var thumb = (thumbMeta && thumbMeta.content) ? thumbMeta.content : '';
                         if (!thumb && videos.length > 0 && videos[0].poster) {
@@ -325,10 +430,15 @@ object VideoExtractor {
                         attempts++
                         wv.evaluateJavascript(domInspectScript) { rawJson ->
                             if (finished) return@evaluateJavascript
-                            val parsed = parseJsResult(rawJson)
+                            val parsed = parseJsResult(rawJson, fallbackVideoUrl = pendingNetworkVideoUrl)
                             if (parsed != null) {
-                                cleanupAndResume(parsed)
-                            } else if (attempts < 24) {
+                                if (pendingNetworkVideoUrl != null && parsed.title.isNullOrBlank() && metadataWaitAttempts < 2) {
+                                    metadataWaitAttempts++
+                                    mainHandler.postDelayed(this, 400L)
+                                } else {
+                                    cleanupAndResume(parsed)
+                                }
+                            } else if (attempts < 20) {
                                 mainHandler.postDelayed(this, 600L)
                             } else {
                                 cleanupAndResume(null)
@@ -344,11 +454,15 @@ object VideoExtractor {
                         request: WebResourceRequest?
                     ): android.webkit.WebResourceResponse? {
                         val reqUrl = request?.url?.toString() ?: return null
-                        if (!finished) {
+                        if (!finished && pendingNetworkVideoUrl == null) {
                             val cleanVideoUrl = extractPlayableNetworkUrl(reqUrl)
                             if (cleanVideoUrl != null) {
+                                pendingNetworkVideoUrl = cleanVideoUrl
                                 mainHandler.post {
-                                    cleanupAndResume(ExtractionResult(videoUrl = cleanVideoUrl, title = null))
+                                    if (!finished) {
+                                        mainHandler.removeCallbacks(runnable)
+                                        mainHandler.postDelayed(runnable, 250L)
+                                    }
                                 }
                             }
                         }
@@ -359,21 +473,23 @@ object VideoExtractor {
                         super.onPageFinished(view, url)
                         if (!finished) {
                             mainHandler.removeCallbacks(runnable)
-                            mainHandler.postDelayed(runnable, 400L)
+                            mainHandler.postDelayed(runnable, 350L)
                         }
                     }
                 }
 
                 wv.loadUrl(pageUrl)
-                mainHandler.postDelayed(runnable, 1_500L)
+                mainHandler.postDelayed(runnable, 1_200L)
             } catch (_: Throwable) {
                 cleanupAndResume(null)
             }
         }
     }
 
-    private fun parseJsResult(rawJson: String?): ExtractionResult? {
-        if (rawJson.isNullOrBlank() || rawJson == "null") return null
+    private fun parseJsResult(rawJson: String?, fallbackVideoUrl: String? = null): ExtractionResult? {
+        if (rawJson.isNullOrBlank() || rawJson == "null") {
+            return fallbackVideoUrl?.let { ExtractionResult(videoUrl = it, title = null) }
+        }
         return try {
             val jsonString = if (rawJson.startsWith("\"") && rawJson.endsWith("\"")) {
                 JSONObject("{\"v\":$rawJson}").getString("v")
@@ -381,22 +497,30 @@ object VideoExtractor {
                 rawJson
             }
             val obj = JSONObject(jsonString)
-            val videoUrl = obj.optString("videoUrl", "").trim()
-            if (videoUrl.startsWith("http")) {
-                val title = obj.optString("title", "").trim().takeIf { it.isNotBlank() }?.take(120)
-                val thumb = obj.optString("thumbnailUrl", "").trim()
-                    .takeIf { it.startsWith("http") }
-                    ?.let { unescapeUrl(it) }
-                ExtractionResult(
-                    videoUrl = unescapeUrl(videoUrl),
-                    title = title,
-                    thumbnailUrl = thumb
-                )
-            } else {
-                null
+            val rawVideoUrl = obj.optString("videoUrl", "").trim()
+            val resolvedVideoUrl = when {
+                rawVideoUrl.startsWith("http") -> {
+                    val unescaped = unescapeUrl(rawVideoUrl)
+                    if (unescaped.lowercase().contains("bytestart=") || unescaped.lowercase().contains("byteend=")) {
+                        stripByteRangeParams(unescaped)
+                    } else {
+                        unescaped
+                    }
+                }
+                !fallbackVideoUrl.isNullOrBlank() -> fallbackVideoUrl
+                else -> return null
             }
+            val title = cleanTitle(obj.optString("title", ""))
+            val thumb = obj.optString("thumbnailUrl", "").trim()
+                .takeIf { it.startsWith("http") }
+                ?.let { unescapeUrl(it) }
+            ExtractionResult(
+                videoUrl = resolvedVideoUrl,
+                title = title,
+                thumbnailUrl = thumb
+            )
         } catch (_: Throwable) {
-            null
+            fallbackVideoUrl?.let { ExtractionResult(videoUrl = it, title = null) }
         }
     }
 
@@ -441,16 +565,16 @@ object VideoExtractor {
     }
 
     private fun extractViaHttp(pageUrl: String): ExtractionResult? {
-        val candidates = mutableListOf(pageUrl)
-        if (pageUrl.contains("facebook.com", ignoreCase = true)) {
-            val desktop = pageUrl
-                .replace("://m.facebook.com", "://www.facebook.com", ignoreCase = true)
-                .replace("://mbasic.facebook.com", "://www.facebook.com", ignoreCase = true)
-            if (desktop != pageUrl) candidates.add(desktop)
+        val candidates = linkedSetOf(pageUrl)
+        if (isFacebookUrl(pageUrl.lowercase())) {
+            candidates.add(toDesktopFacebookUrl(pageUrl))
+            candidates.add(toMobileFacebookUrl(pageUrl))
         }
 
         for (target in candidates) {
-            val ua = if (target.contains("://www.facebook.com", ignoreCase = true)) {
+            val ua = if (target.contains("://www.facebook.com", ignoreCase = true) ||
+                target.contains("://fb.watch", ignoreCase = true)
+            ) {
                 DESKTOP_USER_AGENT
             } else {
                 MOBILE_USER_AGENT
@@ -462,9 +586,9 @@ object VideoExtractor {
 
             if (!rawVideo.startsWith("http")) continue
 
-            val title = htmlTitlePattern.find(html)?.groupValues?.get(1)
-                ?.let { unescapeUrl(it).take(120) }
-                ?.takeIf { it.isNotBlank() }
+            val title = htmlTitlePatterns.firstNotNullOfOrNull { pattern ->
+                pattern.find(html)?.groupValues?.get(1)?.let { cleanTitle(it) }
+            }
             val thumb = htmlThumbPattern.find(html)?.groupValues?.get(1)
                 ?.let { unescapeUrl(it) }
                 ?.takeIf { it.startsWith("http") }
@@ -474,12 +598,36 @@ object VideoExtractor {
         return null
     }
 
+    private fun cleanTitle(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = unescapeUrl(raw)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .removeSuffix("| Facebook")
+            .removeSuffix("- Facebook")
+            .trim()
+        if (cleaned.isBlank()) return null
+        if (genericTitleSet.contains(cleaned.lowercase())) return null
+        return cleaned.take(120)
+    }
+
     private fun fetchHtml(url: String, userAgent: String): String? {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             setRequestProperty("User-Agent", userAgent)
             setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            setRequestProperty("Accept-Language", "en-US,en;q=0.9,vi;q=0.8")
+            setRequestProperty("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
+            setRequestProperty("Sec-Fetch-Dest", "document")
             setRequestProperty("Sec-Fetch-Mode", "navigate")
+            setRequestProperty("Sec-Fetch-Site", "none")
+            setRequestProperty("Sec-Fetch-User", "?1")
+            setRequestProperty("Upgrade-Insecure-Requests", "1")
+            try {
+                val cookie = CookieManager.getInstance().getCookie(url)
+                if (!cookie.isNullOrBlank()) {
+                    setRequestProperty("Cookie", cookie)
+                }
+            } catch (_: Throwable) {
+            }
             connectTimeout = 12_000
             readTimeout = 12_000
             instanceFollowRedirects = true
@@ -498,11 +646,21 @@ object VideoExtractor {
     }
 
     private fun unescapeUrl(input: String): String {
-        return Regex("\\\\u([0-9a-fA-F]{4})")
+        var result = Regex("\\\\u([0-9a-fA-F]{4})")
             .replace(input) { it.groupValues[1].toInt(16).toChar().toString() }
+            .replace("\\\\/", "/")
             .replace("\\/", "/")
+            .replace("\\n", " ")
+            .replace("\\r", " ")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&#039;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+        result = Regex("&#x([0-9a-fA-F]+);")
+            .replace(result) { it.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: it.value }
+        result = Regex("&#([0-9]+);")
+            .replace(result) { it.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: it.value }
+        return result
     }
 }

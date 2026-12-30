@@ -12,13 +12,16 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.Player
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.reels.videoonly.data.AppDatabase
 import com.reels.videoonly.data.AppPreferences
@@ -26,6 +29,8 @@ import com.reels.videoonly.data.VideoEntity
 import com.reels.videoonly.databinding.ActivityMainBinding
 import com.reels.videoonly.download.DownloadHelper
 import com.reels.videoonly.extractor.VideoExtractor
+import com.reels.videoonly.playback.PlaybackNotificationService
+import com.reels.videoonly.playback.SharedPlayerManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
@@ -42,6 +47,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: VideoAdapter
     private var listObserverJob: Job? = null
     private var isClearingUrl = false
+    private var miniPlayerListener: Player.Listener? = null
 
     private val requestNotifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -55,7 +61,118 @@ class MainActivity : AppCompatActivity() {
         setupRecyclerView()
         setupInputControls()
         setupTopActions()
+        setupMiniPlayer()
+        setupBackNavigation()
         observeVideos()
+    }
+
+    private fun setupMiniPlayer() {
+        binding.miniPlayerContainer.setOnClickListener {
+            val video = SharedPlayerManager.currentVideo ?: return@setOnClickListener
+            openPlayer(video.id)
+        }
+        binding.btnMiniPlayPause.setOnClickListener {
+            val exo = SharedPlayerManager.player ?: return@setOnClickListener
+            if (exo.isPlaying) {
+                exo.pause()
+            } else {
+                exo.play()
+            }
+        }
+        binding.btnMiniClose.setOnClickListener {
+            closeMiniPlayer()
+        }
+    }
+
+    private fun refreshMiniPlayerUi() {
+        val exo = SharedPlayerManager.player
+        val video = SharedPlayerManager.currentVideo
+        if (!SharedPlayerManager.isMiniPlayerActive || exo == null || video == null) {
+            binding.miniPlayerContainer.visibility = View.GONE
+            binding.miniPlayerView.player = null
+            return
+        }
+        binding.miniPlayerContainer.visibility = View.VISIBLE
+        binding.miniPlayerView.player = exo
+        binding.tvMiniTitle.text = video.title?.takeIf { it.isNotBlank() }
+            ?: "Video Facebook #${video.id}"
+        updateMiniPlayPauseState(exo.isPlaying)
+
+        miniPlayerListener?.let { exo.removeListener(it) }
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                updateMiniPlayPauseState(isPlaying)
+                PlaybackNotificationService.update(
+                    applicationContext,
+                    isPlaying = isPlaying,
+                    title = SharedPlayerManager.currentVideo?.title
+                )
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    updateMiniPlayPauseState(false)
+                }
+            }
+        }
+        miniPlayerListener = listener
+        exo.addListener(listener)
+    }
+
+    private fun updateMiniPlayPauseState(isPlaying: Boolean) {
+        binding.btnMiniPlayPause.setImageResource(
+            if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        )
+        binding.tvMiniStatus.text = getString(
+            if (isPlaying) R.string.mini_player_playing else R.string.mini_player_paused
+        )
+    }
+
+    private fun closeMiniPlayer() {
+        miniPlayerListener?.let { listener ->
+            SharedPlayerManager.player?.removeListener(listener)
+        }
+        miniPlayerListener = null
+        binding.miniPlayerView.player = null
+        binding.miniPlayerContainer.visibility = View.GONE
+        SharedPlayerManager.closeMiniPlayer(applicationContext)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshMiniPlayerUi()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        miniPlayerListener?.let { listener ->
+            SharedPlayerManager.player?.removeListener(listener)
+        }
+        miniPlayerListener = null
+        binding.miniPlayerView.player = null
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            closeMiniPlayer()
+        }
+        super.onDestroy()
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (::adapter.isInitialized && adapter.isInSelectionMode()) {
+                    adapter.clearSelection()
+            if (items.any { it.id == SharedPlayerManager.currentVideo?.id }) {
+                closeMiniPlayer()
+            }
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -71,25 +188,79 @@ class MainActivity : AppCompatActivity() {
     private fun setupRecyclerView() {
         adapter = VideoAdapter(
             onPlayClick = { openPlayer(it.id) },
-            onSelectionChanged = { selected ->
-                updateSelectionButtons(selected.size)
+            onRenameClick = { showRenameDialog(it) },
+            onSelectionChanged = { isSelectionMode, selected ->
+                updateSelectionButtons(isSelectionMode, selected.size)
             }
         )
         binding.recyclerVideos.layoutManager = LinearLayoutManager(this)
         binding.recyclerVideos.adapter = adapter
-        updateSelectionButtons(0)
+        updateSelectionButtons(false, 0)
     }
 
-    private fun updateSelectionButtons(count: Int) {
-        if (count > 0) {
+    private fun updateSelectionButtons(isSelectionMode: Boolean, count: Int) {
+        if (isSelectionMode) {
+            binding.btnSelectVideos.visibility = View.GONE
+            binding.btnDownloadSelected.visibility = View.VISIBLE
+            binding.btnDeleteSelected.visibility = View.VISIBLE
             binding.selectionBar.visibility = View.VISIBLE
-            binding.btnDownloadSelected.text = getString(R.string.btn_download_count, count)
-            binding.btnDeleteSelected.text = getString(R.string.btn_delete_selected, count)
+            if (count > 0) {
+                binding.btnDownloadSelected.text = getString(R.string.btn_download_count, count)
+                binding.btnDeleteSelected.text = getString(R.string.btn_delete_selected, count)
+            } else {
+                binding.btnDownloadSelected.text = getString(R.string.btn_download_action)
+                binding.btnDeleteSelected.text = getString(R.string.btn_delete_action)
+            }
         } else {
+            binding.btnSelectVideos.visibility = View.VISIBLE
+            binding.btnDownloadSelected.visibility = View.GONE
+            binding.btnDeleteSelected.visibility = View.GONE
             binding.selectionBar.visibility = View.GONE
             binding.btnDownloadSelected.text = getString(R.string.btn_download_action)
             binding.btnDeleteSelected.text = getString(R.string.btn_delete_action)
         }
+    }
+
+    private fun showRenameDialog(item: VideoEntity) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(56, 20, 56, 0)
+        }
+        val input = EditText(this).apply {
+            hint = getString(R.string.hint_video_name)
+            setText(item.title.orEmpty())
+            setSelection(text?.length ?: 0)
+            isSingleLine = false
+            maxLines = 3
+        }
+        container.addView(input)
+
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.dialog_rename_title))
+            .setView(container)
+            .setPositiveButton(getString(R.string.btn_save)) { _, _ ->
+                val newTitle = input.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        AppDatabase.getInstance(applicationContext)
+                            .videoDao()
+                            .updateTitle(item.id, newTitle)
+                    }
+                    if (SharedPlayerManager.currentVideo?.id == item.id) {
+                        SharedPlayerManager.updateVideoInfo(item.copy(title = newTitle))
+                        if (binding.miniPlayerContainer.visibility == View.VISIBLE) {
+                            binding.tvMiniTitle.text = newTitle ?: "Video Facebook #${item.id}"
+                        }
+                    }
+                    Toast.makeText(
+                        this@MainActivity,
+                        getString(R.string.msg_video_renamed),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton(getString(R.string.btn_cancel), null)
+            .show()
     }
 
     private fun setupInputControls() {
@@ -141,12 +312,19 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 
+        binding.btnSelectVideos.setOnClickListener {
+            adapter.enterSelectionMode()
+        }
+
         binding.btnSelectAll.setOnClickListener {
             adapter.selectAll()
         }
 
         binding.btnCancelSelection.setOnClickListener {
             adapter.clearSelection()
+            if (items.any { it.id == SharedPlayerManager.currentVideo?.id }) {
+                closeMiniPlayer()
+            }
         }
 
         binding.btnDownloadSelected.setOnClickListener {
@@ -295,6 +473,9 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             adapter.clearSelection()
+            if (items.any { it.id == SharedPlayerManager.currentVideo?.id }) {
+                closeMiniPlayer()
+            }
             Toast.makeText(
                 this@MainActivity,
                 getString(R.string.msg_download_started),
@@ -392,6 +573,9 @@ class MainActivity : AppCompatActivity() {
                     .deleteByIds(items.map { it.id })
             }
             adapter.clearSelection()
+            if (items.any { it.id == SharedPlayerManager.currentVideo?.id }) {
+                closeMiniPlayer()
+            }
             Toast.makeText(
                 this@MainActivity,
                 getString(R.string.msg_deleted_count, items.size),
