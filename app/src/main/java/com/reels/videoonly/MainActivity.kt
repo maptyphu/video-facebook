@@ -164,9 +164,6 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if (::adapter.isInitialized && adapter.isInSelectionMode()) {
                     adapter.clearSelection()
-            if (items.any { it.id == SharedPlayerManager.currentVideo?.id }) {
-                closeMiniPlayer()
-            }
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -322,9 +319,6 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnCancelSelection.setOnClickListener {
             adapter.clearSelection()
-            if (items.any { it.id == SharedPlayerManager.currentVideo?.id }) {
-                closeMiniPlayer()
-            }
         }
 
         binding.btnDownloadSelected.setOnClickListener {
@@ -473,9 +467,6 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             adapter.clearSelection()
-            if (items.any { it.id == SharedPlayerManager.currentVideo?.id }) {
-                closeMiniPlayer()
-            }
             Toast.makeText(
                 this@MainActivity,
                 getString(R.string.msg_download_started),
